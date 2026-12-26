@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::{client::complete, config::FactoryConfig, patch::FileChange};
+use crate::{client::complete, config::FactoryConfig, patch::{validate_relative_path, FileChange, MAX_FILE_BYTES}};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,6 +118,16 @@ pub fn invoke(
     }
     if output.files.len() > 8 {
         bail!("agent returned more than 8 file changes");
+    }
+    let mut seen = std::collections::HashSet::new();
+    for file in &output.files {
+        validate_relative_path(&file.path)?;
+        if !seen.insert(&file.path) {
+            bail!("agent returned duplicate file path: {}", file.path);
+        }
+        if file.content.len() > MAX_FILE_BYTES {
+            bail!("agent file exceeds {} bytes: {}", MAX_FILE_BYTES, file.path);
+        }
     }
     Ok(AgentResult { role, model: cfg.model.clone(), raw_content: raw, output })
 }
