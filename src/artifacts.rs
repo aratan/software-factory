@@ -222,6 +222,15 @@ fn sanitize_remote(remote: &str) -> String {
         let without_userinfo = rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest);
         return format!("http://{without_userinfo}");
     }
+    if let Some(rest) = remote.strip_prefix("ssh://") {
+        let host_path = rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest);
+        return format!("ssh://git@{host_path}");
+    }
+    if let Some((_, host_path)) = remote.rsplit_once('@') {
+        if host_path.starts_with("github.com:") {
+            return format!("git@{host_path}");
+        }
+    }
     remote.to_string()
 }
 
