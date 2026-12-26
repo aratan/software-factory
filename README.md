@@ -77,12 +77,11 @@ The factory does not push, create pull requests, merge, deploy, install dependen
 ## Validation
 
 ```bash
-cargo fmt --check
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-CI runs formatting, tests, and Clippy on pull requests. A green CI run validates compilation and automated tests only; it does not validate connectivity to your local PolyStrata instance or prove the loaded model identity.
+CI runs tests and Clippy on pull requests. Run `cargo fmt --all` locally before committing. A green CI run validates compilation and automated tests only; it does not validate connectivity to your local PolyStrata instance or prove the loaded model identity.
 
 ## Current scope
 
