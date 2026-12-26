@@ -84,7 +84,7 @@ fn assemble_delivery(
     let source = cfg.repo_dir.canonicalize().context("registered source repository missing")?;
     let source_text = source.to_str().context("source repository path is not UTF-8")?;
     let destination_text = destination.to_str().context("delivery path is not UTF-8")?;
-    let clone = Command::new("git").args(["clone", "--no-hardlinks", "--local", "--", source_text, destination_text]).output()?;
+    let clone = Command::new("git").args(["clone", "--no-hardlinks", "--local", "--branch", &cfg.default_branch, "--", source_text, destination_text]).output()?;
     if !clone.status.success() {
         bail!("delivery clone failed: {}", String::from_utf8_lossy(&clone.stderr));
     }
