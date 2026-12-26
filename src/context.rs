@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use std::{fs, path::{Component, Path}, process::Command};
+use std::{fs, path::Path, process::Command};
 
 use crate::storage::Store;
 
@@ -44,6 +44,23 @@ pub fn build_project_context(store: &Store, project_id: &str, repository: &Path)
         context.push('\n');
         if context.len() >= MAX_CONTEXT_BYTES { break; }
     }
+    context.push_str("\nSelected source files (untrusted):\n");
+    let mut source_count = 0usize;
+    for name in &paths {
+        let is_source = name.starts_with("src/") || name.starts_with("internal/")
+            || name.ends_with(".go") || name.ends_with(".py") || name.ends_with(".rs")
+            || name.ends_with(".ts") || name.ends_with(".tsx");
+        if !is_source || name == ".git" || name.starts_with(".git/") { continue; }
+        let path = root.join(name);
+        let Ok(metadata) = fs::symlink_metadata(&path) else { continue; };
+        if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 8 * 1024 { continue; }
+        let Ok(contents) = fs::read_to_string(&path) else { continue; };
+        context.push_str(&format!("\n--- {name} ---\n"));
+        context.push_str(&contents);
+        context.push('\n');
+        source_count += 1;
+        if source_count >= 20 || context.len() >= MAX_CONTEXT_BYTES { break; }
+    }
 
     let memory = store.search_memory(project_id, "", 30)?;
     if !memory.is_empty() {
@@ -62,25 +79,3 @@ pub fn build_project_context(store: &Store, project_id: &str, repository: &Path)
     Ok(context)
 }
 
-pub fn read_relative(root: &Path, relative: &str) -> Result<Option<String>> {
-    let path = Path::new(relative);
-    if path.components().any(|part| !matches!(part, Component::Normal(_))) {
-        anyhow::bail!("repository context path is not relative: {relative}");
-    }
-    let root = root.canonicalize()?;
-    let mut cursor = root.clone();
-    for component in path.components() {
-        let Component::Normal(part) = component else { anyhow::bail!("invalid path component"); };
-        cursor.push(part);
-        match fs::symlink_metadata(&cursor) {
-            Ok(meta) if meta.file_type().is_symlink() => return Ok(None),
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        }
-    }
-    if !cursor.starts_with(&root) { return Ok(None); }
-    let metadata = fs::metadata(&cursor)?;
-    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES { return Ok(None); }
-    Ok(Some(fs::read_to_string(cursor).ok().context("file is not UTF-8")?))
-}
