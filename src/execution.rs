@@ -64,6 +64,11 @@ fn prepare_node(
     let project_cfg = cfg.for_project(&parent.project_id)?;
     let source_repo = project_cfg.repo_dir.canonicalize()
         .with_context(|| format!("source repository not found: {}", project_cfg.repo_dir.display()))?;
+    let source_status = Command::new("git").args(["status", "--porcelain"]).current_dir(&source_repo).output()?;
+    if !source_status.status.success() { bail!("could not inspect source repository status"); }
+    if !source_status.stdout.is_empty() {
+        bail!("source repository has uncommitted changes; commit or stash them before creating task clones");
+    }
     let workspace = cfg.workspace_dir.canonicalize()
         .or_else(|_| {
             fs::create_dir_all(&cfg.workspace_dir)?;
@@ -96,7 +101,7 @@ fn prepare_node(
     let source_text = source_repo.to_str().context("source repository path is not UTF-8")?;
     let destination_text = workspace_copy.to_str().context("workspace path is not UTF-8")?;
     let clone = Command::new("git")
-        .args(["clone", "--no-hardlinks", "--local", "--branch", &project_cfg.default_branch, "--", source_text, destination_text])
+        .args(["-c", "core.hooksPath=/dev/null", "clone", "--no-hardlinks", "--local", "--branch", &project_cfg.default_branch, "--", source_text, destination_text])
         .output().context("creating independent repository copy inside workspace")?;
     if !clone.status.success() {
         bail!("git clone failed: {}", String::from_utf8_lossy(&clone.stderr));
