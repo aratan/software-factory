@@ -118,7 +118,13 @@ fn project_command(args: &[String]) -> Result<()> {
             let workspace_root = home.join("workspace");
             fs::create_dir_all(&workspace_root)?;
             let workspace_root = workspace_root.canonicalize()?;
-            let project_workspace = workspace_root.join("projects").join(&project.id);
+            let projects_root = workspace_root.join("projects");
+            fs::create_dir_all(&projects_root)?;
+            let projects_root = projects_root.canonicalize()?;
+            if !projects_root.starts_with(&workspace_root) {
+                anyhow::bail!("projects directory resolves outside configured workspace");
+            }
+            let project_workspace = projects_root.join(&project.id);
             fs::create_dir_all(&project_workspace)?;
             let project_workspace = project_workspace.canonicalize()?;
             if !project_workspace.starts_with(&workspace_root) {
