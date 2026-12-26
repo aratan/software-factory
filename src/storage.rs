@@ -418,11 +418,20 @@ impl Store {
         Ok(Some((key,objective,run_id)))
     }
 
+    pub fn set_plan_task_workspace(&self, plan_id: &str, task_key: &str, worktree: &str, branch: &str) -> Result<()> {
+        let changed = self.connection.execute(
+            "UPDATE plan_tasks SET worktree=?1,branch=?2 WHERE plan_id=?3 AND task_key=?4 AND status='RUNNING'",
+            params![worktree, branch, plan_id, task_key],
+        )?;
+        if changed != 1 { bail!("cannot record workspace for a node that is not RUNNING"); }
+        Ok(())
+    }
+
     pub fn finish_plan_task(&self, plan_id: &str, task_key: &str, run_id: &str, status: &str, worktree: Option<&str>, branch: Option<&str>, error: Option<&str>) -> Result<()> {
         if !matches!(status, "PATCH_READY" | "FAILED" | "BLOCKED") { bail!("invalid execution result status"); }
         let tx = self.connection.unchecked_transaction()?;
         let changed = tx.execute(
-            "UPDATE plan_tasks SET status=?1,worktree=?2,branch=?3,error=?4 WHERE plan_id=?5 AND task_key=?6 AND status='RUNNING'",
+            "UPDATE plan_tasks SET status=?1,worktree=COALESCE(?2,worktree),branch=COALESCE(?3,branch),error=?4 WHERE plan_id=?5 AND task_key=?6 AND status='RUNNING'",
             params![status,worktree,branch,error,plan_id,task_key],
         )?;
         if changed != 1 { bail!("plan task is not RUNNING or was changed concurrently"); }
