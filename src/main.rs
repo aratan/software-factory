@@ -268,18 +268,9 @@ fn review_command(args: &[String]) -> Result<()> {
             if !untracked.status.success() { anyhow::bail!("could not list untracked files"); }
             let untracked_names = String::from_utf8_lossy(&untracked.stdout).into_owned();
             for path in untracked_names.lines().take(50) {
-                let relative = Path::new(path);
-                if relative.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
-                    continue;
-                }
-                let candidate = root.join(relative);
-                if candidate.is_file() {
-                    let metadata = fs::symlink_metadata(&candidate)?;
-                    if metadata.file_type().is_symlink() || metadata.len() > 512 * 1024 {
-                        continue;
-                    }
+                if let Some(contents) = context::read_relative(&root, path, 512 * 1024)? {
                     context.push_str(&format!("\nUNTRACKED FILE {path}:\n"));
-                    context.push_str(&fs::read_to_string(candidate).unwrap_or_else(|_| "[non-UTF8 omitted]".into()));
+                    context.push_str(&contents);
                 }
             }
             if context.len() > 96 * 1024 {
