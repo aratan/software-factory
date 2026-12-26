@@ -21,6 +21,9 @@ pub fn serve(database: &std::path::Path, address: &str) -> Result<()> {
     }
     let token = env::var("SF_API_TOKEN").ok().filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| Uuid::new_v4().to_string());
+    if token.len() < 32 {
+        anyhow::bail!("SF_API_TOKEN must contain at least 32 characters");
+    }
     let listener = TcpListener::bind(socket).with_context(|| format!("binding API to {socket}"))?;
     println!("Software Factory API: http://{socket}");
     println!("Dashboard: http://{socket}/");
