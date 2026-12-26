@@ -63,6 +63,19 @@ Task state transitions are checked against the lifecycle and recorded in the aud
 
 The original Markdown queue runner remains available as the default command path. The persistent task workflow is being built in stages and is not yet connected to the agent scheduler.
 
+## Role-based agents
+
+Eight bounded roles use the same configured PolyStrata model: `product_manager`, `architect`, `planner`, `developer`, `tester`, `reviewer`, `debugger` and `release_manager`. Discover them with `software-factory agent roles`.
+
+Run a role against a persisted task:
+
+```bash
+software-factory agent run planner <task-id>
+software-factory agent run architect <task-id>
+```
+
+The agent must return the strict JSON output contract. Outputs are stored in the task's agent-message history and audit log. Planner output is required to contain tasks; developer output is required to contain bounded file changes. This command records proposals only: it does not schedule tasks, modify the repository, run commands, approve a plan or commit code. The scheduler and approval workflow are still pending.
+
 ## Queue a task
 
 Create `$FACTORY_HOME/queue/fix-readme.md`:
@@ -106,4 +119,6 @@ CI runs tests and Clippy on pull requests. Run `cargo fmt --all` locally before 
 
 Implemented: the original local inference/ticket prototype; SQLite schema migration; project registration; durable task creation and lookup; guarded task lifecycle transitions; and audit records for project/task creation and status changes.
 
-Not implemented yet: scheduler integration with SQLite tasks, plan and agent execution, project memory, real OS sandboxing/resource quotas, independent review/approval UI, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
+Implemented additionally: eight role contracts and a PolyStrata-backed agent invocation command; structured agent outputs are persisted against their task and audited. Agent invocations currently produce proposals only and are not yet orchestrated by a planner/scheduler.
+
+Not implemented yet: scheduler integration with agent proposals, dependency-aware plan persistence/approval, project memory, real OS sandboxing/resource quotas, independent review/approval UI, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
