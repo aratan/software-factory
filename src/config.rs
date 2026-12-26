@@ -71,7 +71,7 @@ impl FactoryConfig {
                 .with_context(|| format!("parsing legacy project manifest {}", manifest_path.display()))?;
             project.repo_dir = manifest.repository;
         }
-        project.worktrees_dir = self.worktrees_dir.join(project_id);
+        project.worktrees_dir = self.projects_dir.join(project_id).join("worktrees");
         Ok(project)
     }
 }
