@@ -5,6 +5,7 @@ mod client;
 mod config;
 mod domain;
 mod execution;
+mod github;
 mod patch;
 mod planning;
 mod storage;
@@ -39,6 +40,9 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("memory") {
         return memory_command(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("github") {
+        return github_command(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("delivery") {
         return delivery_command(&args[1..]);
     }
@@ -48,7 +52,7 @@ fn main() -> Result<()> {
     }
 
     println!("Software Factory operator CLI");
-    println!("Commands: db, project, task, agent, plan, run, review, memory, delivery, serve");
+    println!("Commands: db, project, task, agent, plan, run, review, memory, delivery, github, serve");
     println!("No generated code or verification command is executed automatically.");
     Ok(())
 }
@@ -312,6 +316,18 @@ fn review_command(args: &[String]) -> Result<()> {
     }
 }
 
+
+
+fn github_command(args: &[String]) -> Result<()> {
+    let store = open_store()?;
+    let cfg = FactoryConfig::from_env()?;
+    match args.first().map(String::as_str) {
+        Some("status") if args.len() == 2 => github::status(&store, &cfg, &args[1]),
+        Some("push") if args.len() == 2 => github::push(&store, &cfg, &args[1]),
+        Some("pr-create") if args.len() >= 3 => github::create_pull_request(&store, &cfg, &args[1], &args[2..].join(" ")),
+        _ => anyhow::bail!("usage: software-factory github <status <plan-id>|push <plan-id>|pr-create <plan-id> <title...>>"),
+    }
+}
 
 fn delivery_command(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
