@@ -95,6 +95,11 @@ fn assemble_delivery(
     }
     let source = cfg.repo_dir.canonicalize().context("registered source repository missing")?;
     let source_text = source.to_str().context("source repository path is not UTF-8")?;
+    let source_remote = Command::new("git").args(["remote", "get-url", "origin"])
+        .current_dir(&source).output().ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|remote| !remote.is_empty());
     let destination_text = destination.to_str().context("delivery path is not UTF-8")?;
     let clone = Command::new("git").args(["clone", "--no-hardlinks", "--local", "--branch", &cfg.default_branch, "--", source_text, destination_text]).output()?;
     if !clone.status.success() {
@@ -108,6 +113,12 @@ fn assemble_delivery(
         .current_dir(&root).output()?;
     if !checkout.status.success() {
         bail!("could not create delivery branch: {}", String::from_utf8_lossy(&checkout.stderr));
+    }
+    if let Some(remote) = source_remote {
+        let set_remote = Command::new("git").args(["remote", "set-url", "origin", &remote]).current_dir(&root).output()?;
+        if !set_remote.status.success() { bail!("could not configure original GitHub origin for delivery clone"); }
+    } else {
+        let _ = Command::new("git").args(["remote", "remove", "origin"]).current_dir(&root).output();
     }
 
     let nodes = store.ordered_reviewed_plan_tasks(plan_id)?;
