@@ -90,11 +90,11 @@ fn validate_local_endpoint(endpoint: &str) -> Result<()> {
         anyhow::bail!("PolyStrata endpoint must not embed credentials in its URL");
     }
     let host = if authority.starts_with('[') {
-        authority.split(']').next().unwrap_or("")
+        authority.split_once(']').map(|(name, _)| format!("{name}]")).unwrap_or_default()
     } else {
-        authority.split(':').next().unwrap_or("")
+        authority.split(':').next().unwrap_or("").to_string()
     };
-    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+    if !matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]") {
         anyhow::bail!("PolyStrata endpoint must be loopback-only; refusing to send project context to {host}");
     }
     if !endpoint.ends_with("/v1/chat/completions") {
