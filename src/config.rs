@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
-use std::{env, path::PathBuf};
+use serde::Deserialize;
+use std::{env, fs, path::PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct FactoryConfig {
@@ -9,20 +10,24 @@ pub struct FactoryConfig {
     pub temperature: f32,
     pub max_tokens: u32,
     pub repo_dir: PathBuf,
+    pub projects_dir: PathBuf,
     pub worktrees_dir: PathBuf,
     pub queue_dir: PathBuf,
     pub done_dir: PathBuf,
     pub failed_dir: PathBuf,
 }
 
+#[derive(Deserialize)]
+struct ProjectManifest {
+    repository: PathBuf,
+}
+
 impl FactoryConfig {
     pub fn from_env() -> Result<Self> {
-        let home = env::var_os("FACTORY_HOME")
-            .map(PathBuf::from)
+        let home = env::var_os("FACTORY_HOME").map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(".factory"));
-        let repo_dir = env::var_os("TARGET_REPO")
-            .map(PathBuf::from)
-            .context("TARGET_REPO must point to the Git repository to modify")?;
+        let repo_dir = env::var_os("TARGET_REPO").map(PathBuf::from)
+            .context("TARGET_REPO must point to the default Git repository")?;
         Ok(Self {
             endpoint: env::var("POLYSTRATA_URL")
                 .unwrap_or_else(|_| "http://127.0.0.1:8081/v1/chat/completions".into()),
@@ -31,11 +36,32 @@ impl FactoryConfig {
                 .unwrap_or_else(|_| "swift-qwen4-35b-a3b-iq2".into()),
             temperature: 0.15,
             max_tokens: 4096,
+            repo_dir,
+            projects_dir: home.join("projects"),
             worktrees_dir: home.join("worktrees"),
             queue_dir: home.join("queue"),
             done_dir: home.join("done"),
             failed_dir: home.join("failed"),
-            repo_dir,
         })
+    }
+
+    /// Resolve a project to its own repository and worktree namespace.
+    /// Non-default projects require FACTORY_HOME/projects/<id>.toml.
+    pub fn for_project(&self, project_id: &str) -> Result<Self> {
+        if project_id == "default" {
+            return Ok(self.clone());
+        }
+        if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            anyhow::bail!("project id may contain only ASCII letters, digits, '-' and '_'");
+        }
+        let manifest_path = self.projects_dir.join(format!("{project_id}.toml"));
+        let source = fs::read_to_string(&manifest_path)
+            .with_context(|| format!("reading project manifest {}", manifest_path.display()))?;
+        let manifest: ProjectManifest = toml::from_str(&source)
+            .with_context(|| format!("parsing project manifest {}", manifest_path.display()))?;
+        let mut project = self.clone();
+        project.repo_dir = manifest.repository;
+        project.worktrees_dir = self.worktrees_dir.join(project_id);
+        Ok(project)
     }
 }
