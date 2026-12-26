@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::{Component, Path}, process::Command};
 
 use crate::storage::Store;
 
@@ -33,12 +33,7 @@ pub fn build_project_context(store: &Store, project_id: &str, repository: &Path)
     ];
     context.push_str("\nSelected project documentation and build manifests (untrusted):\n");
     for name in important {
-        let path = root.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&path) else { continue; };
-        if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
-            continue;
-        }
-        let Ok(contents) = fs::read_to_string(&path) else { continue; };
+        let Some(contents) = read_relative(&root, name, MAX_FILE_BYTES)? else { continue; };
         context.push_str(&format!("\n--- {name} ---\n"));
         context.push_str(&contents);
         context.push('\n');
@@ -51,10 +46,7 @@ pub fn build_project_context(store: &Store, project_id: &str, repository: &Path)
             || name.ends_with(".go") || name.ends_with(".py") || name.ends_with(".rs")
             || name.ends_with(".ts") || name.ends_with(".tsx");
         if !is_source || name == ".git" || name.starts_with(".git/") { continue; }
-        let path = root.join(name);
-        let Ok(metadata) = fs::symlink_metadata(&path) else { continue; };
-        if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 8 * 1024 { continue; }
-        let Ok(contents) = fs::read_to_string(&path) else { continue; };
+        let Some(contents) = read_relative(&root, name, 8 * 1024)? else { continue; };
         context.push_str(&format!("\n--- {name} ---\n"));
         context.push_str(&contents);
         context.push('\n');
@@ -79,3 +71,31 @@ pub fn build_project_context(store: &Store, project_id: &str, repository: &Path)
     Ok(context)
 }
 
+
+pub fn read_relative(root: &Path, relative: &str, max_bytes: u64) -> Result<Option<String>> {
+    let path = Path::new(relative);
+    if relative.is_empty() || path.components().any(|part| !matches!(part, Component::Normal(_))) {
+        return Ok(None);
+    }
+    let root = root.canonicalize()?;
+    let mut cursor = root.clone();
+    for component in path.components() {
+        let Component::Normal(part) = component else { return Ok(None); };
+        cursor.push(part);
+        match fs::symlink_metadata(&cursor) {
+            Ok(metadata) if metadata.file_type().is_symlink() => return Ok(None),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let canonical = cursor.canonicalize()?;
+    if !canonical.starts_with(&root) { return Ok(None); }
+    let metadata = fs::metadata(&canonical)?;
+    if !metadata.is_file() || metadata.len() > max_bytes { return Ok(None); }
+    match fs::read_to_string(canonical) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
