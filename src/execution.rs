@@ -29,7 +29,7 @@ pub fn run_next(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<Opt
         return Ok(None);
     };
     let parent = store.get_task(&parent_task_id)?.context("parent task not found")?;
-    match prepare_node(store, cfg, &parent, plan_id, &task_key, &objective) {
+    match prepare_node(store, cfg, &parent, plan_id, &task_key, &objective, &run_id) {
         Ok((branch, workspace_copy)) => {
             store.finish_plan_task(
                 plan_id, &task_key, &run_id, "PATCH_READY",
@@ -58,6 +58,7 @@ fn prepare_node(
     plan_id: &str,
     task_key: &str,
     objective: &str,
+    run_id: &str,
 ) -> Result<(String, PathBuf)> {
     let project_cfg = cfg.for_project(&parent.project_id)?;
     let source_repo = project_cfg.repo_dir.canonicalize()
@@ -78,7 +79,7 @@ fn prepare_node(
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect::<String>();
     let branch = format!("factory/{}/{}", parent.id, safe_key);
-    let workspace_copy = project_root.join("tasks").join(format!("{}-{}", parent.id, safe_key));
+    let workspace_copy = project_root.join("tasks").join(format!("{}-{}-{}", parent.id, safe_key, &run_id[..8]));
     fs::create_dir_all(workspace_copy.parent().context("workspace task directory missing")?)?;
     if workspace_copy.exists() {
         bail!("execution directory already exists; refusing to reuse or reset it: {}", workspace_copy.display());
