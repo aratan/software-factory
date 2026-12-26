@@ -161,8 +161,10 @@ fn integrate_reviewed_ancestors(
         let untracked = Command::new("git").args(["ls-files", "--others", "--exclude-standard"])
             .current_dir(&source_root).output()?;
         if !untracked.status.success() { bail!("could not inspect dependency untracked files: {ancestor_key}"); }
-        let paths = String::from_utf8_lossy(&tracked.stdout).lines()
-            .chain(String::from_utf8_lossy(&untracked.stdout).lines())
+        let tracked_names = String::from_utf8_lossy(&tracked.stdout).into_owned();
+        let untracked_names = String::from_utf8_lossy(&untracked.stdout).into_owned();
+        let paths = tracked_names.lines()
+            .chain(untracked_names.lines())
             .map(str::to_string).collect::<std::collections::BTreeSet<_>>();
         for relative in paths {
             validate_relative_path(&relative)?;
