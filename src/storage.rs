@@ -247,8 +247,8 @@ impl Store {
     pub fn save_plan(&self, task_id: &str, content_json: &str, tasks: &[PlannedTask]) -> Result<String> {
         planning::validate(tasks)?;
         let task = self.get_task(task_id)?.context("task not found")?;
-        if !matches!(task.status, TaskStatus::Requested | TaskStatus::Analyzing) {
-            bail!("plan generation requires a REQUESTED or ANALYZING task");
+        if !matches!(task.status, TaskStatus::Requested | TaskStatus::Analyzing | TaskStatus::Planned) {
+            bail!("plan generation requires a REQUESTED, ANALYZING or PLANNED task");
         }
         let plan_id = Uuid::new_v4().to_string();
         let now = now_ms();
