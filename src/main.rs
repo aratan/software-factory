@@ -1,3 +1,4 @@
+mod agent;
 mod client;
 mod config;
 mod contracts;
@@ -22,6 +23,9 @@ fn main() -> Result<()> {
     }
     if args.first().map(String::as_str) == Some("task") {
         return task_command(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("agent") {
+        return agent_command(&args[1..]);
     }
 
     let cfg = FactoryConfig::from_env()?;
@@ -147,6 +151,32 @@ fn project_command(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => anyhow::bail!("usage: software-factory project <register <id> <name> <repository> [default-branch]|list|show <id>>"),
+    }
+}
+
+fn agent_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("roles") if args.len() == 1 => {
+            for role in agent::AgentRole::ALL {
+                println!("{}", role.as_str());
+            }
+            Ok(())
+        }
+        Some("run") if args.len() == 3 => {
+            let role = agent::AgentRole::parse(&args[1])
+                .context("unknown agent role; use 'agent roles'")?;
+            let store = open_store()?;
+            let task = store.get_task(&args[2])?.context("task not found")?;
+            let cfg = FactoryConfig::from_env()?.for_project(&task.project_id)?;
+            let result = agent::invoke(&cfg, role, &task.project_id, &task.id, &task.objective, "")?;
+            let serialized = serde_json::to_string_pretty(&result.output)?;
+            store.save_agent_message(&task.id, role.as_str(), &result.model, &serialized)?;
+            println!("Role: {}", role.as_str());
+            println!("Model: {}", result.model);
+            println!("{}", serialized);
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory agent <roles|run <role> <task-id>>"),
     }
 }
 
