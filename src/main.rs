@@ -13,7 +13,7 @@ mod storage;
 
 use anyhow::{Context, Result};
 use config::FactoryConfig;
-use std::{env, fs, path::{Path, PathBuf}, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
@@ -263,7 +263,7 @@ fn review_command(args: &[String]) -> Result<()> {
             }
             context.push_str("\nTRACKED DIFF:\n");
             context.push_str(&String::from_utf8_lossy(&diff.stdout));
-            let untracked = Command::new("git").args(["ls-files", "--others", "--exclude-standard"])
+            let untracked = Command::new("git").args(["ls-files", "--others"])
                 .current_dir(&root).output().context("listing untracked files")?;
             if !untracked.status.success() { anyhow::bail!("could not list untracked files"); }
             let untracked_names = String::from_utf8_lossy(&untracked.stdout).into_owned();
