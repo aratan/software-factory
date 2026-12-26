@@ -155,8 +155,11 @@ fn assemble_delivery(
         let review: serde_json::Value = serde_json::from_str(&review_json)?;
         let expected = review.get("workspace_digest").and_then(serde_json::Value::as_str)
             .context("review record has no workspace digest; review the node again")?;
-        if snapshot::digest(&changes) != expected {
-            bail!("reviewed workspace changed after operator approval: {task_key}");
+        let expected_head = review.get("head_commit").and_then(serde_json::Value::as_str)
+            .context("review record has no Git HEAD binding; review the node again")?;
+        let current_head = git_rev(&source_root, &["rev-parse", "HEAD"])?;
+        if current_head != expected_head || snapshot::digest(&changes) != expected {
+            bail!("reviewed workspace or Git HEAD changed after operator approval: {task_key}");
         }
         for (relative, bytes) in changes {
             if let Some((previous, origin)) = merged.get(&relative) {
