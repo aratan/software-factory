@@ -70,7 +70,7 @@ Run with `cargo run --release`. Successful tickets move to `done/`; failed ticke
 
 ## Safety boundary
 
-**This is not a security sandbox.** The verifier runs with the current user's permissions. Its direct child process is terminated after the configured timeout, and captured logs are limited to 1 MiB when read, but this does not impose CPU, memory, disk, network, or descendant-process isolation. Only process trusted queue files and trusted verifier commands. Use a dedicated low-privilege OS account/container for untrusted projects.
+**This is not a security sandbox.** The verifier runs with the current user's permissions. Its direct child process is terminated after the configured timeout, and captured stdout and stderr are each limited to 1 MiB when read, but this does not impose CPU, memory, disk, network, or descendant-process isolation. Only process trusted queue files and trusted verifier commands. Use a dedicated low-privilege OS account/container for untrusted projects.
 
 The factory does not push, create pull requests, merge, deploy, install dependencies, or publish releases. Review the complete worktree diff and test results before integrating changes. The model output is untrusted.
 
