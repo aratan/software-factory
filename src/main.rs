@@ -411,9 +411,15 @@ fn run_command(args: &[String]) -> Result<()> {
             println!("Node {} reset to PENDING. A new workspace copy will be created on the next run.", args[2]);
             Ok(())
         }
-        Some("recover") if args.len() == 1 => {
-            let count = open_store()?.recover_interrupted_runs()?;
+        Some("recover") if args.len() == 1 || (args.len() == 2 && args[1] == "--force") => {
+            let force = args.get(1).is_some_and(|value| value == "--force");
+            let count = open_store()?.recover_interrupted_runs(force)?;
             println!("Interrupted executions marked BLOCKED: {count}");
+            if force {
+                println!("Forced recovery may have interrupted a live process.");
+            } else {
+                println!("Only runs older than 10 minutes were recovered. Use --force only after stopping all factory processes.");
+            }
             println!("Workspace copies were retained; inspect them before any retry.");
             Ok(())
         }
@@ -428,7 +434,7 @@ fn run_command(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
-        _ => anyhow::bail!("usage: software-factory run <next <plan-id>|status <plan-id>|recover|retry <plan-id> <task-key>>"),
+        _ => anyhow::bail!("usage: software-factory run <next <plan-id>|status <plan-id>|recover [--force]|retry <plan-id> <task-key>>"),
     }
 }
 
