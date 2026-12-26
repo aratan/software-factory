@@ -713,6 +713,17 @@ impl Store {
         Ok(())
     }
 
+    pub fn ready_delivery_plans(&self) -> Result<Vec<(String,String)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT p.id,t.id FROM plans p JOIN tasks t ON t.id=p.task_id
+             WHERE p.status='APPROVED' AND t.status='AWAITING_OPERATOR_APPROVAL'
+             AND NOT EXISTS (SELECT 1 FROM plan_tasks pt WHERE pt.plan_id=p.id AND pt.status!='REVIEWED')
+             ORDER BY p.created_at"
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?)))?;
+        rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
     pub fn task_count(&self) -> Result<i64> {
         Ok(self.connection.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?)
     }
