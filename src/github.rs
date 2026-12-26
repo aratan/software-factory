@@ -104,6 +104,11 @@ fn approved_delivery(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Resul
     if current_branch != format!("factory/delivery/{plan_id}") {
         bail!("delivery workspace is not on the expected delivery branch");
     }
+    let source_remote = sanitize_remote(&git_output(&project_cfg.repo_dir, &["remote", "get-url", "origin"])?);
+    let delivery_remote = sanitize_remote(&git_output(&delivery, &["remote", "get-url", "origin"])?);
+    if source_remote != delivery_remote {
+        bail!("delivery origin changed after assembly; expected {source_remote}, found {delivery_remote}");
+    }
     Ok((task, project_cfg, delivery))
 }
 
