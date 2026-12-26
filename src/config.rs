@@ -27,8 +27,7 @@ impl FactoryConfig {
     pub fn from_env() -> Result<Self> {
         let home = env::var_os("FACTORY_HOME").map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(".factory"));
-        let repo_dir = env::var_os("TARGET_REPO").map(PathBuf::from)
-            .context("TARGET_REPO must point to the default Git repository")?;
+        let repo_dir = env::var_os("TARGET_REPO").map(PathBuf::from).unwrap_or_default();
         Ok(Self {
             endpoint: env::var("POLYSTRATA_URL")
                 .unwrap_or_else(|_| "http://127.0.0.1:8081/v1/chat/completions".into()),
@@ -50,6 +49,9 @@ impl FactoryConfig {
     /// read-only migration path until existing installations have been imported.
     pub fn for_project(&self, project_id: &str) -> Result<Self> {
         if project_id == "default" {
+            if !self.repo_dir.is_dir() {
+                anyhow::bail!("TARGET_REPO must point to the default Git repository");
+            }
             let mut project = self.clone();
             project.worktrees_dir = self.worktrees_dir.join("default");
             return Ok(project);
