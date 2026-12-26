@@ -29,7 +29,7 @@ fn run_worktree(cfg: &FactoryConfig, task: &TaskSpec, branch: &str, worktree: &P
     let mut last_error = String::new();
     let attempts = task.max_attempts.clamp(1, 3);
     for attempt in 1..=attempts {
-        let generated = complete(&cfg.endpoint, &cfg.model, cfg.temperature, cfg.max_tokens, &system, &prompt)?;
+        let generated = complete(&cfg.endpoint, cfg.api_key.as_deref(), &cfg.model, cfg.temperature, cfg.max_tokens, &system, &prompt)?;
         if generated.trim().is_empty() { anyhow::bail!("model returned an empty file"); }
         fs::write(&target, generated)?;
         let output = verify(worktree, &task.verify_cmd)?;
