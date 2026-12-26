@@ -59,7 +59,7 @@ software-factory task show <task-id>
 software-factory task transition <task-id> ANALYZING
 ```
 
-Task state transitions are checked against the lifecycle and recorded in the audit log. Invalid transitions are rejected. The database persists project registration, tasks, plans and dependency edges, agent messages, approvals, and audit events. Run and artifact workflows remain pending.
+Task state transitions are checked against the lifecycle and recorded in the audit log. Invalid transitions are rejected. The database persists project registration, tasks, plans and dependency edges, agent messages, approvals, scheduler run records and audit events. Artifact indexing remains pending.
 
 The original Markdown queue runner remains available as the default command path. The persistent task workflow is being built in stages and is not yet connected to the agent scheduler.
 
@@ -86,7 +86,18 @@ software-factory plan approve <plan-id>
 software-factory plan reject <plan-id>
 ```
 
-Plan generation validates unique task IDs, acceptance criteria, known dependencies, self-dependencies and cycles. Plans and their normalized dependency graph are stored transactionally in SQLite. Approval records the operator decision in the approvals and audit tables and moves the parent task to `READY`; rejection returns it to `PLANNED`, allowing a replacement plan to be generated. No implementation tasks are executed yet.
+Plan generation validates unique task IDs, acceptance criteria, known dependencies, self-dependencies and cycles. Plans and their normalized dependency graph are stored transactionally in SQLite. Approval records the operator decision in the approvals and audit tables and moves the parent task to `READY`; rejection returns it to `PLANNED`, allowing a replacement plan to be generated.
+
+Execute one dependency-ready plan node:
+
+```bash
+software-factory run next <plan-id>
+software-factory run status <plan-id>
+```
+
+The scheduler claims a pending node transactionally, creates a dedicated Git branch/worktree, invokes the Developer role, validates its bounded file output and writes the patch only into that worktree. Run records and node status are persisted so failures are visible and existing worktrees are never silently reused or reset. This stage does not execute generated code, run tests, commit, push or merge.
+
+For safety, only nodes whose dependencies have status `REVIEWED` are eligible. The independent review/approval workflow that advances a prepared node to `REVIEWED` is not implemented yet; therefore dependent nodes remain pending rather than consuming unreviewed predecessor output.
 
 ## Queue a task
 
@@ -135,4 +146,4 @@ Implemented additionally: eight role contracts and a PolyStrata-backed agent inv
 
 Implemented additionally: planner output is validated as a DAG, persisted in SQLite with normalized dependency edges, and gated by an explicit operator approval/rejection decision.
 
-Not implemented yet: automatic scheduling/execution of approved plan items, project memory, real OS sandboxing/resource quotas, independent code review and delivery approvals, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
+Not implemented yet: sandboxed command execution and resource quotas, independent review that advances plan nodes to `REVIEWED`, project memory, delivery approvals, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
