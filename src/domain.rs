@@ -64,8 +64,8 @@ impl TaskStatus {
             (self, next),
             (Requested, Analyzing | Blocked | Cancelled)
                 | (Analyzing, Planned | Blocked | Failed | Cancelled | Paused)
-                | (Planned, AwaitingPlanApproval | Ready | Blocked | Cancelled)
-                | (AwaitingPlanApproval, Ready | Planned | Blocked | Cancelled)
+                | (Planned, AwaitingPlanApproval | Blocked | Cancelled)
+                | (AwaitingPlanApproval, Planned | Blocked | Cancelled)
                 | (Ready, Running | Blocked | Cancelled)
                 | (Running, AwaitingReview | Blocked | Failed | Paused | Cancelled)
                 | (AwaitingReview, AwaitingOperatorApproval | Running | Blocked | Failed)
