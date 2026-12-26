@@ -137,6 +137,20 @@ Dashboard binds to loopback by default. Remote access requires explicit configur
 10. GitHub integration and delivery/report generation.
 11. Complete operator documentation, configuration examples and packaging.
 
+### Implementation progress (not validation)
+
+- [x] Domain task lifecycle and guarded state transitions.
+- [x] Initial SQLite schema and migration versioning.
+- [x] SQLite project registry and project lookup/list operations.
+- [x] Canonical Git repository-root validation at project registration.
+- [x] Per-project workspace directories for worktrees, artifacts, memory and logs.
+- [x] Runner configuration resolves registered repositories from SQLite; legacy TOML manifests remain a read-only fallback.
+- [ ] PolyStrata role-based agent runtime and structured output contracts.
+- [ ] Planner, task graph and resumable scheduler.
+- [ ] Sandbox, review/approval workflow, API/dashboard and delivery tooling.
+
+These checkboxes record implementation presence only, not verified behavior. The full Stage 2 campaign remains pending.
+
 No stage-1 feature may be represented as validated until Stage 2.
 
 ## Stage 2 verification matrix
