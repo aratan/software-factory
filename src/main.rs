@@ -137,7 +137,7 @@ fn project_command(args: &[String]) -> Result<()> {
             }
             println!("Registered project {} ({})", project.name, project.id);
             println!("Repository: {}", project.repository);
-            println!("Workspace: {}", workspace.display());
+            println!("Workspace: {}", project_workspace.display());
             Ok(())
         }
         Some("list") if args.len() == 1 => {
@@ -266,7 +266,8 @@ fn review_command(args: &[String]) -> Result<()> {
             let untracked = Command::new("git").args(["ls-files", "--others", "--exclude-standard"])
                 .current_dir(&root).output().context("listing untracked files")?;
             if !untracked.status.success() { anyhow::bail!("could not list untracked files"); }
-            for path in String::from_utf8_lossy(&untracked.stdout).lines().take(50) {
+            let untracked_names = String::from_utf8_lossy(&untracked.stdout).into_owned();
+            for path in untracked_names.lines().take(50) {
                 let relative = Path::new(path);
                 if relative.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
                     continue;
@@ -281,7 +282,11 @@ fn review_command(args: &[String]) -> Result<()> {
                     context.push_str(&fs::read_to_string(candidate).unwrap_or_else(|_| "[non-UTF8 omitted]".into()));
                 }
             }
-            if context.len() > 96 * 1024 { context.truncate(96 * 1024); }
+            if context.len() > 96 * 1024 {
+                let mut boundary = 96 * 1024;
+                while !context.is_char_boundary(boundary) { boundary -= 1; }
+                context.truncate(boundary);
+            }
             let parent_task_id = store.get_plan_json(plan_id)?.context("plan not found")?.0;
             let parent = store.get_task(&parent_task_id)?.context("parent task not found")?;
             let cfg = FactoryConfig::from_env()?.for_project(&parent.project_id)?;
