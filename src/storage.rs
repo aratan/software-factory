@@ -714,7 +714,7 @@ impl Store {
 
     pub fn get_artifact(&self, task_id: &str, kind: &str) -> Result<Option<(String,Option<String>)>> {
         self.connection.query_row(
-            "SELECT path,sha256 FROM artifacts WHERE task_id=?1 AND kind=?2 ORDER BY created_at DESC LIMIT 1",
+            "SELECT path,sha256 FROM artifacts WHERE task_id=?1 AND kind=?2 ORDER BY created_at DESC, rowid DESC LIMIT 1",
             params![task_id, kind], |row| Ok((row.get(0)?,row.get(1)?))
         ).optional().map_err(Into::into)
     }
