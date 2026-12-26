@@ -273,6 +273,10 @@ fn review_command(args: &[String]) -> Result<()> {
                 anyhow::bail!("workspace has no changed files to review");
             }
             let workspace_digest = snapshot::digest(&files);
+            let reviewed_head = Command::new("git").args(["rev-parse", "HEAD"])
+                .current_dir(&root).output().context("reading review base commit")?;
+            if !reviewed_head.status.success() { anyhow::bail!("could not read review base commit"); }
+            let reviewed_head = String::from_utf8(reviewed_head.stdout)?.trim().to_string();
             let mut context = format!(
                 "Plan: {plan_id}\nTask key: {task_key}\nObjective: {objective}\nAcceptance criteria JSON: {acceptance_json}\nBranch: {}\nWorkspace snapshot SHA-256: {workspace_digest}\n",
                 branch.unwrap_or_default()
@@ -285,7 +289,7 @@ fn review_command(args: &[String]) -> Result<()> {
             context.push_str("\nTRACKED DIFF:\n");
             context.push_str(&String::from_utf8_lossy(&diff.stdout));
             for (path, contents) in &files {
-                if Command::new("git").args(["ls-files", "--error-unmatch", "--", path])
+                if Command::new("git").args(["--literal-pathspecs", "ls-files", "--error-unmatch", "--", path])
                     .current_dir(&root).output().map(|output| output.status.success()).unwrap_or(false)
                 {
                     continue;
@@ -309,11 +313,15 @@ fn review_command(args: &[String]) -> Result<()> {
             }
             let result = agent::invoke(&cfg, agent::AgentRole::Reviewer, &parent.project_id, &parent.id, &objective, &context)?;
             let after_review = snapshot::digest(&snapshot::collect_changed_files(&root)?);
-            if after_review != workspace_digest {
-                anyhow::bail!("workspace changed while review was running; no review result was stored");
+            let after_head = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&root).output()?;
+            if after_review != workspace_digest || !after_head.status.success()
+                || String::from_utf8(after_head.stdout)?.trim() != reviewed_head
+            {
+                anyhow::bail!("workspace or Git HEAD changed while review was running; no review result was stored");
             }
             let mut review_value = serde_json::to_value(&result.output)?;
             review_value["workspace_digest"] = serde_json::Value::String(workspace_digest);
+            review_value["head_commit"] = serde_json::Value::String(reviewed_head);
             review_value["reviewed_at_unix_ms"] = serde_json::Value::from(
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
             );
