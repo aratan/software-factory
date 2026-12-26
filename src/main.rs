@@ -4,6 +4,7 @@ mod config;
 mod contracts;
 mod domain;
 mod patch;
+mod planning;
 mod runner;
 mod storage;
 
@@ -26,6 +27,9 @@ fn main() -> Result<()> {
     }
     if args.first().map(String::as_str) == Some("agent") {
         return agent_command(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("plan") {
+        return plan_command(&args[1..]);
     }
 
     let cfg = FactoryConfig::from_env()?;
@@ -177,6 +181,53 @@ fn agent_command(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => anyhow::bail!("usage: software-factory agent <roles|run <role> <task-id>>"),
+    }
+}
+
+
+fn plan_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("generate") if args.len() == 2 => {
+            let store = open_store()?;
+            let task = store.get_task(&args[1])?.context("task not found")?;
+            if task.status == domain::TaskStatus::Requested {
+                store.transition_task(&task.id, domain::TaskStatus::Analyzing, "operator")?;
+            } else if task.status != domain::TaskStatus::Analyzing {
+                anyhow::bail!("plan generation requires task status REQUESTED or ANALYZING");
+            }
+            let cfg = FactoryConfig::from_env()?.for_project(&task.project_id)?;
+            let result = agent::invoke(
+                &cfg, agent::AgentRole::Planner, &task.project_id, &task.id,
+                &task.objective, "",
+            )?;
+            let content = serde_json::to_string_pretty(&result.output)?;
+            store.save_agent_message(&task.id, "planner", &result.model, &content)?;
+            let plan_id = store.save_plan(&task.id, &content, &result.output.tasks)?;
+            store.transition_task(&task.id, domain::TaskStatus::Planned, "planner")?;
+            store.transition_task(&task.id, domain::TaskStatus::AwaitingPlanApproval, "workflow")?;
+            println!("Plan: {plan_id}");
+            println!("Tasks: {}", result.output.tasks.len());
+            println!("Status: AWAITING_PLAN_APPROVAL");
+            println!("Inspect with: software-factory plan show {plan_id}");
+            Ok(())
+        }
+        Some("show") if args.len() == 2 => {
+            let store = open_store()?;
+            let (task_id, content, status) = store.get_plan_json(&args[1])?
+                .context("plan not found")?;
+            println!("Plan: {}", args[1]);
+            println!("Task: {task_id}");
+            println!("Status: {status}");
+            println!("{content}");
+            Ok(())
+        }
+        Some("approve") | Some("reject") if args.len() == 2 => {
+            let approve = args[0] == "approve";
+            let task = open_store()?.decide_plan(&args[1], approve, "operator")?;
+            println!("Plan {}. Task {} -> {}", if approve { "approved" } else { "rejected" }, task.id, task.status.as_str());
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory plan <generate <task-id>|show <plan-id>|approve <plan-id>|reject <plan-id>>"),
     }
 }
 
