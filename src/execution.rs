@@ -180,8 +180,14 @@ fn integrate_reviewed_ancestors(
         let review: serde_json::Value = serde_json::from_str(&review_json)?;
         let expected = review.get("workspace_digest").and_then(serde_json::Value::as_str)
             .context("dependency review has no workspace digest; review it again")?;
-        if snapshot::digest(&changes) != expected {
-            bail!("reviewed dependency workspace changed after approval: {ancestor_key}");
+        let expected_head = review.get("head_commit").and_then(serde_json::Value::as_str)
+            .context("dependency review has no Git HEAD binding; review it again")?;
+        let current_head = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&source_root).output()?;
+        if !current_head.status.success()
+            || String::from_utf8(current_head.stdout)?.trim() != expected_head
+            || snapshot::digest(&changes) != expected
+        {
+            bail!("reviewed dependency workspace or Git HEAD changed after approval: {ancestor_key}");
         }
         let ancestor_ancestors = store.reviewed_ancestor_workspaces(plan_id, &ancestor_key)?
             .into_iter().map(|(key,_)| key).collect::<std::collections::HashSet<_>>();
