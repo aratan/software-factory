@@ -129,7 +129,14 @@ fn task_command(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
-        _ => anyhow::bail!("usage: software-factory task <create <project-id> <title> <objective...>|show <task-id>>"),
+        Some("transition") if args.len() == 3 => {
+            let next = domain::TaskStatus::parse(&args[2].to_ascii_uppercase())
+                .context("unknown task status")?;
+            let task = open_store()?.transition_task(&args[1], next, "operator")?;
+            println!("Task {} -> {}", task.id, task.status.as_str());
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory task <create <project-id> <title> <objective...>|show <task-id>|transition <task-id> <STATUS>>"),
     }
 }
 
