@@ -11,6 +11,9 @@ pub fn status(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<()> {
     if !remote.status.success() { bail!("delivery workspace has no origin remote"); }
     let remote_url = String::from_utf8_lossy(&remote.stdout).trim().to_string();
     println!("Project: {}", task.project_id);
+    if !is_github_remote(&remote_url) {
+        bail!("delivery origin is not a GitHub remote: {remote_url}");
+    }
     println!("Remote: {remote_url}");
     println!("Branch: factory/delivery/{plan_id}");
     println!("Base: {}", project_cfg.default_branch);
@@ -56,6 +59,9 @@ pub fn create_pull_request(store: &Store, cfg: &FactoryConfig, plan_id: &str, ti
     let (report, report_digest) = store.get_artifact(&task.id, "DELIVERY_REPORT")?
         .context("delivery report is missing")?;
     let report_path = PathBuf::from(report).canonicalize()?;
+    if !report_path.starts_with(cfg.workspace_dir.canonicalize()?) {
+        bail!("delivery report is outside configured workspace");
+    }
     let expected_digest = report_digest.context("delivery report digest is missing")?;
     let report_bytes = fs::read(&report_path)?;
     let actual_digest = format!("{:x}", Sha256::digest(&report_bytes));
