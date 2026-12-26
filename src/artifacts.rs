@@ -180,7 +180,7 @@ fn assemble_delivery(
 
     if merged.is_empty() { bail!("reviewed plan produced no integrated changes"); }
     let mut add = Command::new("git");
-    add.args(["add", "-f", "--"]);
+    add.args(["--literal-pathspecs", "add", "-f", "--"]);
     for relative in merged.keys() { add.arg(relative); }
     let add = add.current_dir(&root).status()?;
     if !add.success() { bail!("git add failed in delivery workspace"); }
