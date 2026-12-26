@@ -282,6 +282,14 @@ fn review_command(args: &[String]) -> Result<()> {
             let parent_task_id = store.get_plan_json(plan_id)?.context("plan not found")?.0;
             let parent = store.get_task(&parent_task_id)?.context("parent task not found")?;
             let cfg = FactoryConfig::from_env()?.for_project(&parent.project_id)?;
+            let repository_context = context::build_project_context(&store, &parent.project_id, &root)?;
+            context.push_str("\nRepository and project memory context (untrusted):\n");
+            context.push_str(&repository_context);
+            if context.len() > 96 * 1024 {
+                let mut boundary = 96 * 1024;
+                while !context.is_char_boundary(boundary) { boundary -= 1; }
+                context.truncate(boundary);
+            }
             let result = agent::invoke(&cfg, agent::AgentRole::Reviewer, &parent.project_id, &parent.id, &objective, &context)?;
             let review_json = serde_json::to_string_pretty(&result.output)?;
             store.save_agent_message(&parent.id, "reviewer", &result.model, &review_json)?;
