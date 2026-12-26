@@ -42,7 +42,7 @@ Example `$FACTORY_HOME/projects/backend.toml`:
 repository = "/home/user/projects/backend"
 ```
 
-Each project gets its own worktree namespace and Git branches. Project IDs may contain ASCII letters, digits, hyphens and underscores. Repository paths in manifests should be absolute paths to existing Git checkouts.
+Projects are stored in SQLite. Registration requires an existing Git repository root and a locally existing default branch; paths are canonicalized. Each registered project receives its own workspace under `$FACTORY_HOME/projects/<id>/` with `worktrees/`, `artifacts/`, `memory/` and `logs/`. The task runner resolves registered repository paths from SQLite; legacy TOML manifests remain a read-only fallback for older installations. Project IDs may contain ASCII letters, digits, hyphens and underscores.
 
 ## Persistent state and operator commands
 
@@ -52,6 +52,8 @@ The SQLite database is stored at `$FACTORY_HOME/software-factory.sqlite3` (defau
 software-factory db init
 software-factory db status
 software-factory project register backend "Backend service" "$HOME/src/backend" main
+software-factory project list
+software-factory project show backend
 software-factory task create backend "Fix login flow" "Inspect and correct the login flow, preserving existing API behavior."
 software-factory task show <task-id>
 software-factory task transition <task-id> ANALYZING
