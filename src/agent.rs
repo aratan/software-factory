@@ -142,6 +142,9 @@ pub fn invoke(
     if output.findings.len() > 50 {
         bail!("agent returned more than 50 review findings");
     }
+    if role != AgentRole::Reviewer && !output.findings.is_empty() {
+        bail!("only the Reviewer role may return review findings");
+    }
     for finding in &output.findings {
         if !matches!(finding.severity.as_str(), "critical" | "high" | "medium" | "low") {
             bail!("review finding has invalid severity: {}", finding.severity);
