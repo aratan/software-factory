@@ -129,6 +129,18 @@ pub fn invoke(
     if output.files.len() > 8 {
         bail!("agent returned more than 8 file changes");
     }
+    if output.findings.len() > 50 {
+        bail!("agent returned more than 50 review findings");
+    }
+    for finding in &output.findings {
+        if !matches!(finding.severity.as_str(), "critical" | "high" | "medium" | "low") {
+            bail!("review finding has invalid severity: {}", finding.severity);
+        }
+        if finding.description.trim().is_empty() {
+            bail!("review finding description cannot be empty");
+        }
+        if !finding.path.is_empty() { validate_relative_path(&finding.path)?; }
+    }
     let mut seen = std::collections::HashSet::new();
     for file in &output.files {
         validate_relative_path(&file.path)?;
