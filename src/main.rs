@@ -192,8 +192,8 @@ fn plan_command(args: &[String]) -> Result<()> {
             let task = store.get_task(&args[1])?.context("task not found")?;
             if task.status == domain::TaskStatus::Requested {
                 store.transition_task(&task.id, domain::TaskStatus::Analyzing, "operator")?;
-            } else if task.status != domain::TaskStatus::Analyzing {
-                anyhow::bail!("plan generation requires task status REQUESTED or ANALYZING");
+            } else if !matches!(task.status, domain::TaskStatus::Analyzing | domain::TaskStatus::Planned) {
+                anyhow::bail!("plan generation requires task status REQUESTED, ANALYZING or PLANNED");
             }
             let cfg = FactoryConfig::from_env()?.for_project(&task.project_id)?;
             let result = agent::invoke(
@@ -203,7 +203,9 @@ fn plan_command(args: &[String]) -> Result<()> {
             let content = serde_json::to_string_pretty(&result.output)?;
             store.save_agent_message(&task.id, "planner", &result.model, &content)?;
             let plan_id = store.save_plan(&task.id, &content, &result.output.tasks)?;
-            store.transition_task(&task.id, domain::TaskStatus::Planned, "planner")?;
+            if task.status != domain::TaskStatus::Planned {
+                store.transition_task(&task.id, domain::TaskStatus::Planned, "planner")?;
+            }
             store.transition_task(&task.id, domain::TaskStatus::AwaitingPlanApproval, "workflow")?;
             println!("Plan: {plan_id}");
             println!("Tasks: {}", result.output.tasks.len());
