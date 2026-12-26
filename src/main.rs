@@ -352,6 +352,11 @@ fn run_command(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        Some("retry") if args.len() == 3 => {
+            open_store()?.retry_plan_task(&args[1], &args[2], "operator")?;
+            println!("Node {} reset to PENDING. A new workspace copy will be created on the next run.", args[2]);
+            Ok(())
+        }
         Some("recover") if args.len() == 1 => {
             let count = open_store()?.recover_interrupted_runs()?;
             println!("Interrupted executions marked BLOCKED: {count}");
@@ -369,7 +374,7 @@ fn run_command(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
-        _ => anyhow::bail!("usage: software-factory run <next <plan-id>|status <plan-id>|recover>"),
+        _ => anyhow::bail!("usage: software-factory run <next <plan-id>|status <plan-id>|recover|retry <plan-id> <task-key>>"),
     }
 }
 
