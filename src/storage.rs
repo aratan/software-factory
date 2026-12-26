@@ -396,6 +396,19 @@ impl Store {
         )?;
         if changed != 1 { bail!("plan task was claimed concurrently"); }
         let task_id: String = tx.query_row("SELECT task_id FROM plans WHERE id=?1", [plan_id], |row| row.get(0))?;
+        let now = now_ms();
+        let parent_changed = tx.execute(
+            "UPDATE tasks SET status='RUNNING',updated_at=?1 WHERE id=?2 AND status='READY'",
+            params![now, task_id],
+        )?;
+        if parent_changed == 1 {
+            let project_id: String = tx.query_row("SELECT project_id FROM tasks WHERE id=?1", [&task_id], |row| row.get(0))?;
+            tx.execute(
+                "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
+                 VALUES(?1,?2,'TASK_EXECUTION_STARTED','scheduler',?3,?4)",
+                params![project_id, task_id, serde_json::json!({"plan_id":plan_id}).to_string(), now],
+            )?;
+        }
         let run_id = Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO runs(id,task_id,status,started_at,plan_id,plan_task_key) VALUES(?1,?2,'RUNNING',?3,?4,?5)",
@@ -478,6 +491,29 @@ impl Store {
              VALUES(?1,?2,'NODE_REVIEW_DECIDED',?3,?4,?5)",
             params![project_id, task_id, actor, serde_json::json!({"plan_id":plan_id,"task_key":task_key,"decision":next}).to_string(), now],
         )?;
+        if approve {
+            let remaining: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM plan_tasks WHERE plan_id=?1 AND status!='REVIEWED'",
+                [plan_id], |row| row.get(0)
+            )?;
+            if remaining == 0 {
+                let first = tx.execute(
+                    "UPDATE tasks SET status='AWAITING_REVIEW',updated_at=?1 WHERE id=?2 AND status='RUNNING'",
+                    params![now, task_id],
+                )?;
+                if first == 1 {
+                    tx.execute(
+                        "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
+                         VALUES(?1,?2,'TASK_REVIEW_COMPLETED','workflow',?3,?4)",
+                        params![project_id, task_id, serde_json::json!({"plan_id":plan_id}).to_string(), now],
+                    )?;
+                    tx.execute(
+                        "UPDATE tasks SET status='AWAITING_OPERATOR_APPROVAL',updated_at=?1 WHERE id=?2 AND status='AWAITING_REVIEW'",
+                        params![now, task_id],
+                    )?;
+                }
+            }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -626,6 +662,50 @@ impl Store {
         )?;
         let rows = statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
+    pub fn record_artifact(&self, project_id: &str, task_id: &str, kind: &str, path: &str, digest: &str) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO artifacts(id,project_id,task_id,kind,path,sha256,created_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![Uuid::new_v4().to_string(), project_id, task_id, kind, path, digest, now_ms()],
+        )?;
+        self.audit(Some(project_id), Some(task_id), "ARTIFACT_RECORDED", "artifact-builder",
+            &serde_json::json!({"kind":kind,"path":path,"sha256":digest}).to_string())?;
+        Ok(())
+    }
+
+    pub fn approve_delivery(&self, plan_id: &str, actor: &str) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let task_id: String = tx.query_row("SELECT task_id FROM plans WHERE id=?1 AND status='APPROVED'",
+            [plan_id], |row| row.get(0)).optional()?.context("approved plan not found")?;
+        let pending: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM plan_tasks WHERE plan_id=?1 AND status!='REVIEWED'",
+            [plan_id], |row| row.get(0)
+        )?;
+        if pending != 0 { bail!("delivery approval requires every plan node to be REVIEWED"); }
+        let task = self.get_task(&task_id)?.context("parent task not found")?;
+        if task.status != TaskStatus::AwaitingOperatorApproval {
+            bail!("delivery approval requires AWAITING_OPERATOR_APPROVAL (current: {})", task.status.as_str());
+        }
+        let now = now_ms();
+        let changed = tx.execute(
+            "UPDATE tasks SET status='COMPLETED',updated_at=?1 WHERE id=?2 AND status='AWAITING_OPERATOR_APPROVAL'",
+            params![now, task_id],
+        )?;
+        if changed != 1 { bail!("delivery task changed concurrently"); }
+        tx.execute(
+            "INSERT INTO approvals(id,task_id,kind,decision,actor,details,created_at)
+             VALUES(?1,?2,'DELIVERY','APPROVED',?3,?4,?5)",
+            params![Uuid::new_v4().to_string(), task_id, actor, plan_id, now],
+        )?;
+        tx.execute(
+            "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
+             VALUES(?1,?2,'DELIVERY_APPROVED',?3,?4,?5)",
+            params![task.project_id, task_id, actor, serde_json::json!({"plan_id":plan_id}).to_string(), now],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn task_count(&self) -> Result<i64> {
