@@ -7,3 +7,8 @@
 - Verification commands are trusted operator input and execute as the current user, without a shell. Never process untrusted queue files.
 - Never push, merge, deploy, publish, or install dependencies automatically.
 - Keep changes scoped to the ticket target. A human reviews the diff before integration.
+
+# reglas
+- Motodologia KISS
+- arquitectura hexagonal
+- Patrones de diseño adecuados al proyecto.
