@@ -508,6 +508,26 @@ impl Store {
         Ok(count)
     }
 
+    pub fn reviewed_ancestor_workspaces(&self, plan_id: &str, task_key: &str) -> Result<Vec<(String,String)>> {
+        let mut statement = self.connection.prepare(
+            "WITH RECURSIVE ancestors(task_key) AS (
+                SELECT depends_on FROM plan_dependencies WHERE plan_id=?1 AND task_key=?2
+                UNION
+                SELECT d.depends_on FROM plan_dependencies d
+                JOIN ancestors a ON d.task_key=a.task_key
+                WHERE d.plan_id=?1
+             )
+             SELECT pt.task_key,pt.worktree FROM ancestors a
+             JOIN plan_tasks pt ON pt.plan_id=?1 AND pt.task_key=a.task_key
+             WHERE pt.status='REVIEWED' AND pt.worktree IS NOT NULL
+             ORDER BY pt.position"
+        )?;
+        let rows = statement.query_map(params![plan_id, task_key], |row| {
+            Ok((row.get(0)?,row.get(1)?))
+        })?;
+        rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
     pub fn plan_task_review(&self, plan_id: &str, task_key: &str) -> Result<Option<String>> {
         self.connection.query_row(
             "SELECT COALESCE(review_json, '') FROM plan_tasks WHERE plan_id=?1 AND task_key=?2",
