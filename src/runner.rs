@@ -18,7 +18,8 @@ const MAX_VERIFY_OUTPUT: u64 = 1024 * 1024;
 
 pub fn execute_task(cfg: &FactoryConfig, task: &TaskSpec) -> Result<RunOutcome> {
     validate_task(task)?;
-    let repo = cfg.repo_dir.canonicalize()
+    let project_cfg = cfg.for_project(&task.project_id)?;
+    let repo = project_cfg.repo_dir.canonicalize()
         .with_context(|| format!("repository not found: {}", cfg.repo_dir.display()))?;
     ensure_clean_checkout(&repo)?;
     let branch = format!("factory/{}", task.id);
@@ -26,11 +27,11 @@ pub fn execute_task(cfg: &FactoryConfig, task: &TaskSpec) -> Result<RunOutcome> 
     let existing = Command::new("git").args(["show-ref", "--verify", "--quiet", &branch_ref])
         .current_dir(&repo).status()?;
     if existing.success() { bail!("branch {branch} already exists; refusing to reset it"); }
-    let worktree = cfg.worktrees_dir.join(&task.id);
+    let worktree = project_cfg.worktrees_dir.join(&task.id);
     if worktree.exists() { bail!("worktree path exists; refusing to delete or reuse it: {}", worktree.display()); }
-    fs::create_dir_all(&cfg.worktrees_dir)?;
+    fs::create_dir_all(&project_cfg.worktrees_dir)?;
     git(&repo, ["worktree", "add", "-b", &branch, worktree.to_str().context("worktree path is not UTF-8")?, "HEAD"])?;
-    let result = run_worktree(cfg, task, &branch, &worktree);
+    let result = run_worktree(&project_cfg, task, &branch, &worktree);
     if result.is_err() { eprintln!("[REVIEW] worktree retained: {}", worktree.display()); }
     result
 }
@@ -165,6 +166,7 @@ fn validate_task(task: &TaskSpec) -> Result<()> {
     if task.id.is_empty() || !task.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         bail!("task id may contain only ASCII letters, digits, '-' and '_'");
     }
+    if task.project_id.is_empty() || !task.project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { bail!("invalid project id"); }
     validate_relative_path(&task.target_file)?;
     if task.verify_cmd.is_empty() { bail!("verification command is empty"); }
     if task.timeout_secs == 0 || task.timeout_secs > 3600 { bail!("timeout_secs must be between 1 and 3600"); }
