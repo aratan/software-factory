@@ -18,7 +18,9 @@ impl Store {
         let connection = Connection::open(path)
             .with_context(|| format!("opening database {}", path.display()))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        connection.pragma_update(None, "synchronous", "FULL")?;
+        connection.busy_timeout(std::time::Duration::from_secs(10))?;
         let store = Self { connection };
         store.migrate()?;
         Ok(store)
