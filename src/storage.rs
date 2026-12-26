@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 use uuid::Uuid;
 
-use crate::domain::{Project, Task, TaskStatus};
+use crate::{agent::PlannedTask, domain::{Project, Task, TaskStatus}, planning};
 
 pub struct Store {
     connection: Connection,
@@ -26,7 +26,7 @@ impl Store {
 
     fn migrate(&self) -> Result<()> {
         let version: i64 = self.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 1 {
+        if version > 2 {
             bail!("database schema version {version} is newer than this binary supports");
         }
         if version == 0 {
@@ -102,6 +102,33 @@ impl Store {
                     created_at INTEGER NOT NULL
                 );
                 PRAGMA user_version = 1;"
+            )?;
+            tx.commit()?;
+        }
+        let current: i64 = self.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if current == 1 {
+            let tx = self.connection.unchecked_transaction()?;
+            tx.execute_batch(
+                "ALTER TABLE plans ADD COLUMN status TEXT NOT NULL DEFAULT 'PENDING';
+                 CREATE TABLE plan_tasks (
+                    plan_id TEXT NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+                    task_key TEXT NOT NULL,
+                    objective TEXT NOT NULL,
+                    acceptance_json TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'PENDING',
+                    PRIMARY KEY(plan_id, task_key)
+                 );
+                 CREATE TABLE plan_dependencies (
+                    plan_id TEXT NOT NULL,
+                    task_key TEXT NOT NULL,
+                    depends_on TEXT NOT NULL,
+                    PRIMARY KEY(plan_id, task_key, depends_on),
+                    FOREIGN KEY(plan_id, task_key) REFERENCES plan_tasks(plan_id, task_key) ON DELETE CASCADE,
+                    FOREIGN KEY(plan_id, depends_on) REFERENCES plan_tasks(plan_id, task_key) ON DELETE CASCADE
+                 );
+                 CREATE INDEX plan_tasks_order ON plan_tasks(plan_id, position);
+                 PRAGMA user_version = 2;"
             )?;
             tx.commit()?;
         }
@@ -214,6 +241,88 @@ impl Store {
         )?;
         self.audit(Some(&task.project_id), Some(task_id), "AGENT_MESSAGE_RECORDED", role, "{}")?;
         Ok(())
+    }
+
+
+    pub fn save_plan(&self, task_id: &str, content_json: &str, tasks: &[PlannedTask]) -> Result<String> {
+        planning::validate(tasks)?;
+        let task = self.get_task(task_id)?.context("task not found")?;
+        if !matches!(task.status, TaskStatus::Requested | TaskStatus::Analyzing) {
+            bail!("plan generation requires a REQUESTED or ANALYZING task");
+        }
+        let plan_id = Uuid::new_v4().to_string();
+        let now = now_ms();
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO plans(id,task_id,content_json,approved_at,created_at,status) VALUES(?1,?2,?3,NULL,?4,'PENDING')",
+            params![plan_id, task_id, content_json, now],
+        )?;
+        for (position, item) in tasks.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO plan_tasks(plan_id,task_key,objective,acceptance_json,position,status) VALUES(?1,?2,?3,?4,?5,'PENDING')",
+                params![plan_id, item.id, item.objective, serde_json::to_string(&item.acceptance_criteria)?, position as i64],
+            )?;
+        }
+        for item in tasks {
+            for dependency in &item.depends_on {
+                tx.execute(
+                    "INSERT INTO plan_dependencies(plan_id,task_key,depends_on) VALUES(?1,?2,?3)",
+                    params![plan_id, item.id, dependency],
+                )?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at) VALUES(?1,?2,'PLAN_CREATED','planner',?3,?4)",
+            params![task.project_id, task_id, serde_json::json!({"plan_id":plan_id,"task_count":tasks.len()}).to_string(), now],
+        )?;
+        tx.commit()?;
+        Ok(plan_id)
+    }
+
+    pub fn get_plan_json(&self, plan_id: &str) -> Result<Option<(String, String, String)>> {
+        self.connection.query_row(
+            "SELECT task_id, content_json, status FROM plans WHERE id=?1",
+            [plan_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).optional().map_err(Into::into)
+    }
+
+    pub fn decide_plan(&self, plan_id: &str, approve: bool, actor: &str) -> Result<Task> {
+        let tx = self.connection.unchecked_transaction()?;
+        let (task_id, status): (String, String) = tx.query_row(
+            "SELECT task_id,status FROM plans WHERE id=?1",
+            [plan_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.context("plan not found")?;
+        if status != "PENDING" {
+            bail!("plan is not pending (status: {status})");
+        }
+        let task = self.get_task(&task_id)?.context("task not found")?;
+        if task.status != TaskStatus::AwaitingPlanApproval {
+            bail!("task is not awaiting plan approval");
+        }
+        let decision = if approve { "APPROVED" } else { "REJECTED" };
+        let next = if approve { TaskStatus::Ready } else { TaskStatus::Planned };
+        let now = now_ms();
+        tx.execute(
+            "UPDATE plans SET status=?1, approved_at=?2 WHERE id=?3 AND status='PENDING'",
+            params![decision, if approve { Some(now) } else { None }, plan_id],
+        )?;
+        tx.execute(
+            "INSERT INTO approvals(id,task_id,kind,decision,actor,details,created_at) VALUES(?1,?2,'PLAN',?3,?4,?5,?6)",
+            params![Uuid::new_v4().to_string(), task_id, decision, actor, plan_id, now],
+        )?;
+        let changed = tx.execute(
+            "UPDATE tasks SET status=?1,updated_at=?2 WHERE id=?3 AND status='AWAITING_PLAN_APPROVAL'",
+            params![next.as_str(), now, task_id],
+        )?;
+        if changed != 1 { bail!("task state changed concurrently; approval not applied"); }
+        tx.execute(
+            "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at) VALUES(?1,?2,'PLAN_DECIDED',?3,?4,?5)",
+            params![task.project_id, task_id, actor, serde_json::json!({"plan_id":plan_id,"decision":decision}).to_string(), now],
+        )?;
+        tx.commit()?;
+        self.get_task(&task_id)?.context("task disappeared after plan decision")
     }
 
     pub fn task_count(&self) -> Result<i64> {
