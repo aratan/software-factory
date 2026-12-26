@@ -1,4 +1,5 @@
 mod agent;
+mod artifacts;
 mod api;
 mod client;
 mod config;
@@ -41,6 +42,9 @@ fn main() -> Result<()> {
     }
     if args.first().map(String::as_str) == Some("memory") {
         return memory_command(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("delivery") {
+        return delivery_command(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("serve") {
         let address = args.get(1).map(String::as_str).unwrap_or("127.0.0.1:8787");
@@ -319,6 +323,26 @@ fn review_command(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => anyhow::bail!("usage: software-factory review <run <plan-id> <task-key>|show <plan-id> <task-key>|approve <plan-id> <task-key>|reject <plan-id> <task-key>>"),
+    }
+}
+
+
+fn delivery_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("prepare") if args.len() == 2 => {
+            let store = open_store()?;
+            let cfg = FactoryConfig::from_env()?;
+            let path = artifacts::prepare_delivery_report(&store, &cfg, &args[1])?;
+            println!("Delivery report: {}", path.display());
+            println!("SHA-256 and artifact metadata recorded. No repository integration or publication performed.");
+            Ok(())
+        }
+        Some("approve") if args.len() == 2 => {
+            open_store()?.approve_delivery(&args[1], "operator")?;
+            println!("Delivery approved. Parent task marked COMPLETED; repository changes remain in workspace copies.");
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory delivery <prepare <plan-id>|approve <plan-id>>"),
     }
 }
 
