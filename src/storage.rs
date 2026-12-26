@@ -26,7 +26,7 @@ impl Store {
 
     fn migrate(&self) -> Result<()> {
         let version: i64 = self.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 2 {
+        if version > 3 {
             bail!("database schema version {version} is newer than this binary supports");
         }
         if version == 0 {
@@ -129,6 +129,21 @@ impl Store {
                  );
                  CREATE INDEX plan_tasks_order ON plan_tasks(plan_id, position);
                  PRAGMA user_version = 2;"
+            )?;
+            tx.commit()?;
+        }
+        let current: i64 = self.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if current == 2 {
+            let tx = self.connection.unchecked_transaction()?;
+            tx.execute_batch(
+                "ALTER TABLE plan_tasks ADD COLUMN worktree TEXT;
+                 ALTER TABLE plan_tasks ADD COLUMN branch TEXT;
+                 ALTER TABLE plan_tasks ADD COLUMN error TEXT;
+                 ALTER TABLE runs ADD COLUMN plan_id TEXT REFERENCES plans(id);
+                 ALTER TABLE runs ADD COLUMN plan_task_key TEXT;
+                 ALTER TABLE runs ADD COLUMN error TEXT;
+                 CREATE INDEX runs_plan_task ON runs(plan_id, plan_task_key);
+                 PRAGMA user_version = 3;"
             )?;
             tx.commit()?;
         }
@@ -323,6 +338,69 @@ impl Store {
         )?;
         tx.commit()?;
         self.get_task(&task_id)?.context("task disappeared after plan decision")
+    }
+
+
+    pub fn plan_task(&self, plan_id: &str, task_key: &str) -> Result<Option<(String, String, String, Option<String>, Option<String>)>> {
+        self.connection.query_row(
+            "SELECT objective,acceptance_json,status,worktree,branch FROM plan_tasks WHERE plan_id=?1 AND task_key=?2",
+            params![plan_id, task_key],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+        ).optional().map_err(Into::into)
+    }
+
+    pub fn claim_next_plan_task(&self, plan_id: &str) -> Result<Option<(String, String, String)>> {
+        let tx = self.connection.unchecked_transaction()?;
+        let candidate: Option<(String,String)> = tx.query_row(
+            "SELECT pt.task_key,pt.objective FROM plan_tasks pt
+             WHERE pt.plan_id=?1 AND pt.status='PENDING'
+             AND NOT EXISTS (
+               SELECT 1 FROM plan_dependencies d
+               JOIN plan_tasks dep ON dep.plan_id=d.plan_id AND dep.task_key=d.depends_on
+               WHERE d.plan_id=pt.plan_id AND d.task_key=pt.task_key
+               AND dep.status!='REVIEWED'
+             )
+             ORDER BY pt.position LIMIT 1",
+            [plan_id], |row| Ok((row.get(0)?,row.get(1)?))
+        ).optional()?;
+        let Some((key, objective)) = candidate else { tx.commit()?; return Ok(None); };
+        let changed = tx.execute(
+            "UPDATE plan_tasks SET status='RUNNING' WHERE plan_id=?1 AND task_key=?2 AND status='PENDING'",
+            params![plan_id,key],
+        )?;
+        if changed != 1 { bail!("plan task was claimed concurrently"); }
+        let task_id: String = tx.query_row("SELECT task_id FROM plans WHERE id=?1", [plan_id], |row| row.get(0))?;
+        let run_id = Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO runs(id,task_id,status,started_at,plan_id,plan_task_key) VALUES(?1,?2,'RUNNING',?3,?4,?5)",
+            params![run_id,task_id,now_ms(),plan_id,key],
+        )?;
+        tx.commit()?;
+        Ok(Some((key,objective,run_id)))
+    }
+
+    pub fn finish_plan_task(&self, plan_id: &str, task_key: &str, run_id: &str, status: &str, worktree: Option<&str>, branch: Option<&str>, error: Option<&str>) -> Result<()> {
+        if !matches!(status, "PATCH_READY" | "FAILED" | "BLOCKED") { bail!("invalid execution result status"); }
+        let tx = self.connection.unchecked_transaction()?;
+        let changed = tx.execute(
+            "UPDATE plan_tasks SET status=?1,worktree=?2,branch=?3,error=?4 WHERE plan_id=?5 AND task_key=?6 AND status='RUNNING'",
+            params![status,worktree,branch,error,plan_id,task_key],
+        )?;
+        if changed != 1 { bail!("plan task is not RUNNING or was changed concurrently"); }
+        tx.execute(
+            "UPDATE runs SET status=?1,finished_at=?2,error=?3 WHERE id=?4 AND status='RUNNING'",
+            params![status,now_ms(),error,run_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_plan_tasks(&self, plan_id: &str) -> Result<Vec<(String,String,String,Option<String>,Option<String>)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT task_key,objective,status,worktree,branch FROM plan_tasks WHERE plan_id=?1 ORDER BY position"
+        )?;
+        let rows = statement.query_map([plan_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
+        rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
     }
 
     pub fn task_count(&self) -> Result<i64> {
