@@ -1,6 +1,6 @@
 # Software Factory
 
-A local-first software factory written in Rust. It sends coding tasks to an OpenAI-compatible local inference endpoint (for example PolyStrata at `127.0.0.1:8081`), writes the proposed replacement into a dedicated Git worktree, runs a trusted local verification command, and commits successful work to a task branch.
+A local-first software factory written in Rust. It sends coding tasks to an OpenAI-compatible local inference endpoint (for example Strata-Poly-LoRA at `127.0.0.1:8081`), writes the proposed replacement into a dedicated Git worktree, runs a trusted local verification command, and commits successful work to a task branch.
 
 ## MVP scope
 
