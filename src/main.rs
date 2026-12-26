@@ -41,6 +41,9 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("memory") {
         return memory_command(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("polystrata") {
+        return polystrata_command(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("github") {
         return github_command(&args[1..]);
     }
@@ -53,7 +56,7 @@ fn main() -> Result<()> {
     }
 
     println!("Software Factory operator CLI");
-    println!("Commands: db, project, task, agent, plan, run, review, memory, delivery, github, serve");
+    println!("Commands: db, project, task, agent, plan, run, review, memory, delivery, github, polystrata, serve");
     println!("No generated code or verification command is executed automatically.");
     Ok(())
 }
@@ -317,6 +320,30 @@ fn review_command(args: &[String]) -> Result<()> {
 }
 
 
+
+
+fn polystrata_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("status") if args.len() == 1 => {
+            let cfg = FactoryConfig::from_env()?;
+            let models = client::models(&cfg.endpoint, cfg.api_key.as_deref())?;
+            println!("Endpoint: {}", cfg.endpoint);
+            println!("Requested model label: {}", cfg.model);
+            let available = models.get("data").and_then(serde_json::Value::as_array)
+                .context("PolyStrata /models response has no data array")?;
+            let mut found = false;
+            for model in available {
+                let id = model.get("id").and_then(serde_json::Value::as_str).unwrap_or("<unknown>");
+                println!("Available model: {id}");
+                if id == cfg.model { found = true; }
+            }
+            println!("Requested label listed by server: {found}");
+            println!("This does not independently verify loaded checkpoint or active LoRA adapters.");
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory polystrata status"),
+    }
+}
 
 fn github_command(args: &[String]) -> Result<()> {
     let store = open_store()?;
