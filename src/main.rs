@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use config::FactoryConfig;
 use contracts::TaskSpec;
 use runner::execute_task;
-use std::{env, fs, path::{Path, PathBuf}};
+use std::{env, fs, path::{Path, PathBuf}, process::Command};
 
 fn main() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
@@ -99,12 +99,54 @@ fn database_command(args: &[String]) -> Result<()> {
 fn project_command(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         Some("register") if args.len() >= 4 => {
+            let repository = PathBuf::from(&args[3]).canonicalize()
+                .with_context(|| format!("repository path does not exist: {}", args[3]))?;
+            let root = Command::new("git").args(["rev-parse", "--show-toplevel"])
+                .current_dir(&repository).output().context("could not run git rev-parse")?;
+            if !root.status.success() {
+                anyhow::bail!("project path is not inside a Git repository");
+            }
+            let git_root = PathBuf::from(String::from_utf8(root.stdout)?.trim()).canonicalize()?;
+            if git_root != repository {
+                anyhow::bail!("register the Git repository root, not a subdirectory: {}", git_root.display());
+            }
+            let branch = args.get(4).map(String::as_str).unwrap_or("main");
+            let branch_check = Command::new("git").args(["show-ref", "--verify", "--quiet", &format!("refs/heads/{branch}")])
+                .current_dir(&repository).status().context("could not inspect default branch")?;
+            if !branch_check.success() {
+                anyhow::bail!("default branch does not exist locally: {branch}");
+            }
             let store = open_store()?;
-            let project = store.register_project(&args[1], &args[2], &args[3], args.get(4).map(String::as_str).unwrap_or("main"))?;
-            println!("Registered project {} ({}) at {}", project.name, project.id, project.repository);
+            let project = store.register_project(
+                &args[1], &args[2], repository.to_str().context("repository path is not UTF-8")?, branch
+            )?;
+            let home = env::var_os("FACTORY_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".factory"));
+            let workspace = home.join("projects").join(&project.id);
+            for name in ["worktrees", "artifacts", "memory", "logs"] {
+                fs::create_dir_all(workspace.join(name))?;
+            }
+            println!("Registered project {} ({})", project.name, project.id);
+            println!("Repository: {}", project.repository);
+            println!("Workspace: {}", workspace.display());
             Ok(())
         }
-        _ => anyhow::bail!("usage: software-factory project register <id> <name> <repository> [default-branch]"),
+        Some("list") if args.len() == 1 => {
+            for project in open_store()?.list_projects()? {
+                println!("{}\t{}\t{}\t{}", project.id, project.name, project.default_branch, project.repository);
+            }
+            Ok(())
+        }
+        Some("show") if args.len() == 2 => {
+            let project = open_store()?.get_project(&args[1])?
+                .with_context(|| format!("unknown project: {}", args[1]))?;
+            println!("{} — {}", project.id, project.name);
+            println!("Repository: {}", project.repository);
+            println!("Default branch: {}", project.default_branch);
+            let home = env::var_os("FACTORY_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".factory"));
+            println!("Workspace: {}", home.join("projects").join(&project.id).display());
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory project <register <id> <name> <repository> [default-branch]|list|show <id>>"),
     }
 }
 
