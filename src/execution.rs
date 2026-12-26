@@ -29,7 +29,7 @@ pub fn run_next(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<Opt
         return Ok(None);
     };
     let parent = store.get_task(&parent_task_id)?.context("parent task not found")?;
-    let result = prepare_node(cfg, &parent, plan_id, &task_key, &objective);
+    let result = prepare_node(store, cfg, &parent, plan_id, &task_key, &objective);
     match result {
         Ok((branch, worktree)) => {
             store.finish_plan_task(
@@ -52,6 +52,7 @@ pub fn run_next(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<Opt
 }
 
 fn prepare_node(
+    store: &Store,
     cfg: &FactoryConfig,
     parent: &crate::domain::Task,
     plan_id: &str,
@@ -90,6 +91,8 @@ fn prepare_node(
         &project_cfg, AgentRole::Developer, &parent.project_id,
         &format!("{}:{task_key}", parent.id), objective, &context,
     )?;
+    let serialized = serde_json::to_string_pretty(&result.output)?;
+    store.save_agent_message(&parent.id, "developer", &result.model, &serialized)?;
     if result.output.files.is_empty() || result.output.files.len() > 8 {
         bail!("developer output must contain between 1 and 8 files");
     }
