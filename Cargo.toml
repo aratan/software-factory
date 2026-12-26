@@ -1,12 +1,15 @@
 [package]
 name = "software-factory"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Local-model software factory using an OpenAI-compatible endpoint"
+description = "Local-first multi-file software factory using PolyStrata"
 
 [dependencies]
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
+toml = "0.8"
 ureq = { version = "2", features = ["json"] }
+wait-timeout = "0.2"
