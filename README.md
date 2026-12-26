@@ -44,6 +44,23 @@ repository = "/home/user/projects/backend"
 
 Each project gets its own worktree namespace and Git branches. Project IDs may contain ASCII letters, digits, hyphens and underscores. Repository paths in manifests should be absolute paths to existing Git checkouts.
 
+## Persistent state and operator commands
+
+The SQLite database is stored at `$FACTORY_HOME/software-factory.sqlite3` (default: `.factory/software-factory.sqlite3`). It is initialized automatically by the database and project/task commands. Schema migrations are versioned with SQLite's `user_version`.
+
+```bash
+software-factory db init
+software-factory db status
+software-factory project register backend "Backend service" "$HOME/src/backend" main
+software-factory task create backend "Fix login flow" "Inspect and correct the login flow, preserving existing API behavior."
+software-factory task show <task-id>
+software-factory task transition <task-id> ANALYZING
+```
+
+Task state transitions are checked against the lifecycle and recorded in the audit log. Invalid transitions are rejected. The database currently persists project registration, task records and state changes; the remaining tables establish storage contracts for plans, agent messages, approvals, runs, artifacts and audit events.
+
+The original Markdown queue runner remains available as the default command path. The persistent task workflow is being built in stages and is not yet connected to the agent scheduler.
+
 ## Queue a task
 
 Create `$FACTORY_HOME/queue/fix-readme.md`:
@@ -85,6 +102,6 @@ CI runs tests and Clippy on pull requests. Run `cargo fmt --all` locally before 
 
 ## Current scope
 
-Implemented: local inference configuration, optional bearer token, multiple independent repositories, per-task worktrees, validated multi-file create/update, bounded HTTP and verifier timeouts, bounded verifier log reads, retry prompts containing the latest generated files, and unit tests for patch validation and ticket parsing.
+Implemented: the original local inference/ticket prototype; SQLite schema migration; project registration; durable task creation and lookup; guarded task lifecycle transitions; and audit records for project/task creation and status changes.
 
-Not implemented: OS-level sandboxing/resource quotas, role-separated agents, autonomous architecture planning, persistent project memory, automatic dependency installation, GitHub PR creation, human approval UI, deployment, or release automation.
+Not implemented yet: scheduler integration with SQLite tasks, plan and agent execution, project memory, real OS sandboxing/resource quotas, independent review/approval UI, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
