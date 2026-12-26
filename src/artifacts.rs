@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
-use std::{fs, path::PathBuf};
+use std::{collections::HashMap, fs, path::{Component, Path, PathBuf}, process::Command};
 
 use crate::{config::FactoryConfig, storage::Store};
 
@@ -19,6 +19,9 @@ pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str
         bail!("delivery report requires parent task AWAITING_OPERATOR_APPROVAL (current: {})", task.status.as_str());
     }
 
+    let project_cfg = cfg.for_project(&task.project_id)?;
+    let (delivery_root, delivery_branch, delivery_commit) =
+        assemble_delivery(store, &project_cfg, &task.project_id, plan_id)?;
     let workspace = cfg.workspace_dir.canonicalize()
         .context("workspace root does not exist")?;
     let project_root = workspace.join("projects").join(&task.project_id);
@@ -34,8 +37,8 @@ pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str
 
     let mut report = String::new();
     report.push_str("# Software Factory delivery report\n\n");
-    report.push_str(&format!("- Plan: {plan_id}\n- Parent task: {task_id}\n- Project: {}\n- Generated: {}\n\n",
-        task.project_id, now_iso()));
+    report.push_str(&format!("- Plan: {plan_id}\n- Parent task: {task_id}\n- Project: {}\n- Generated: {}\n- Integrated workspace: {}\n- Delivery branch: {}\n- Local commit: {}\n\n",
+        task.project_id, now_iso(), delivery_root.display(), delivery_branch, delivery_commit));
     report.push_str("## Plan summary\n\n");
     report.push_str(&format!("{}\n\n", serde_json::from_str::<serde_json::Value>(&plan_json)
         .map(|v| v.get("summary").and_then(|x| x.as_str()).unwrap_or("No summary supplied").to_string())
@@ -55,9 +58,126 @@ pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str
 
     fs::write(&path, report.as_bytes()).with_context(|| format!("writing {}", path.display()))?;
     let digest = format!("{:x}", Sha256::digest(report.as_bytes()));
+    store.record_artifact(&task.project_id, &task_id, "DELIVERY_COMMIT",
+        delivery_root.to_str().context("delivery workspace path is not UTF-8")?, &delivery_commit)?;
     store.record_artifact(&task.project_id, &task_id, "DELIVERY_REPORT",
         path.to_str().context("artifact path is not UTF-8")?, &digest)?;
     Ok(path)
+}
+
+
+fn assemble_delivery(
+    store: &Store,
+    cfg: &FactoryConfig,
+    project_id: &str,
+    plan_id: &str,
+) -> Result<(PathBuf, String, String)> {
+    let workspace = cfg.workspace_dir.canonicalize()
+        .context("workspace root does not exist")?;
+    let project_root = workspace.join("projects").join(project_id);
+    let deliveries = project_root.join("deliveries");
+    fs::create_dir_all(&deliveries)?;
+    let destination = deliveries.join(plan_id);
+    if destination.exists() {
+        bail!("delivery workspace already exists; refusing to reuse it: {}", destination.display());
+    }
+    let source = cfg.repo_dir.canonicalize().context("registered source repository missing")?;
+    let source_text = source.to_str().context("source repository path is not UTF-8")?;
+    let destination_text = destination.to_str().context("delivery path is not UTF-8")?;
+    let clone = Command::new("git").args(["clone", "--no-hardlinks", "--local", "--", source_text, destination_text]).output()?;
+    if !clone.status.success() {
+        bail!("delivery clone failed: {}", String::from_utf8_lossy(&clone.stderr));
+    }
+    let root = destination.canonicalize()?;
+    if !root.starts_with(&workspace) { bail!("delivery workspace escaped configured workspace"); }
+    let branch = format!("factory/delivery/{plan_id}");
+    let checkout = Command::new("git")
+        .args(["-c", "core.hooksPath=/dev/null", "checkout", "-b", &branch])
+        .current_dir(&root).output()?;
+    if !checkout.status.success() {
+        bail!("could not create delivery branch: {}", String::from_utf8_lossy(&checkout.stderr));
+    }
+
+    let nodes = store.ordered_reviewed_plan_tasks(plan_id)?;
+    let mut merged: HashMap<String,(Vec<u8>,String)> = HashMap::new();
+    for (task_key, _objective, worktree, _node_branch) in nodes {
+        let ancestors = store.reviewed_ancestor_workspaces(plan_id, &task_key)?
+            .into_iter().map(|(key,_)| key).collect::<std::collections::HashSet<_>>();
+        let source_root = PathBuf::from(&worktree).canonicalize()
+            .with_context(|| format!("reviewed workspace missing for {task_key}"))?;
+        if !source_root.starts_with(&workspace) { bail!("reviewed task workspace is outside workspace"); }
+        let tracked = Command::new("git").args(["diff", "--name-only", "HEAD"]).current_dir(&source_root).output()?;
+        let untracked = Command::new("git").args(["ls-files", "--others", "--exclude-standard"]).current_dir(&source_root).output()?;
+        if !tracked.status.success() || !untracked.status.success() {
+            bail!("could not inventory reviewed task output: {task_key}");
+        }
+        let tracked_names = String::from_utf8_lossy(&tracked.stdout).into_owned();
+        let untracked_names = String::from_utf8_lossy(&untracked.stdout).into_owned();
+        let paths = tracked_names.lines().chain(untracked_names.lines())
+            .map(str::to_string).collect::<std::collections::BTreeSet<_>>();
+        for relative in paths {
+            let path = Path::new(&relative);
+            if path.components().any(|part| !matches!(part, Component::Normal(_))) {
+                bail!("unsafe path in reviewed task output: {relative}");
+            }
+            if relative == ".git" || relative.starts_with(".git/") { bail!("Git metadata is not a valid delivery output path"); }
+            let mut cursor = source_root.clone();
+            for component in path.components() {
+                let Component::Normal(part) = component else { bail!("invalid path component"); };
+                cursor.push(part);
+                if let Ok(meta) = fs::symlink_metadata(&cursor) {
+                    if meta.file_type().is_symlink() { bail!("symlink in reviewed output: {relative}"); }
+                }
+            }
+            let meta = fs::symlink_metadata(&cursor)?;
+            if !meta.is_file() || meta.len() > 4 * 1024 * 1024 {
+                bail!("unsafe or oversized reviewed output: {relative}");
+            }
+            let bytes = fs::read(&cursor)?;
+            if let Some((previous, origin)) = merged.get(&relative) {
+                if previous != &bytes {
+                    if ancestors.contains(origin) {
+                        merged.insert(relative, (bytes, task_key.clone()));
+                    } else {
+                        bail!("conflicting reviewed tasks changed the same file without a dependency: {relative} ({origin}, {task_key})");
+                    }
+                }
+            } else {
+                merged.insert(relative, (bytes, task_key.clone()));
+            }
+        }
+    }
+
+    for (relative, (bytes, _origin)) in &merged {
+        let target = root.join(relative);
+        if !target.starts_with(&root) { bail!("delivery output escapes workspace"); }
+        if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
+        let mut cursor = root.clone();
+        for component in Path::new(relative).components() {
+            let Component::Normal(part) = component else { bail!("invalid delivery path"); };
+            cursor.push(part);
+            if let Ok(meta) = fs::symlink_metadata(&cursor) {
+                if meta.file_type().is_symlink() { bail!("symlink in delivery destination: {relative}"); }
+            }
+        }
+        fs::write(target, bytes)?;
+    }
+
+    let status = Command::new("git").args(["status", "--porcelain"]).current_dir(&root).output()?;
+    if !status.status.success() { bail!("could not inspect assembled delivery status"); }
+    if status.stdout.is_empty() { bail!("reviewed plan produced no integrated changes"); }
+    let add = Command::new("git").args(["add", "--all"]).current_dir(&root).status()?;
+    if !add.success() { bail!("git add failed in delivery workspace"); }
+    let commit = Command::new("git")
+        .args(["-c","core.hooksPath=/dev/null","-c","user.name=Software Factory","-c","user.email=software-factory@localhost","commit","-m",&format!("Software Factory delivery {plan_id}")])
+        .current_dir(&root).output()?;
+    if !commit.status.success() {
+        bail!("delivery commit failed: {}", String::from_utf8_lossy(&commit.stderr));
+    }
+    let revision = Command::new("git").args(["rev-parse","HEAD"]).current_dir(&root).output()?;
+    if !revision.status.success() { bail!("could not read delivery commit SHA"); }
+    let commit_sha = String::from_utf8(revision.stdout)?.trim().to_string();
+    Ok((root, branch, commit_sha))
 }
 
 fn now_iso() -> String {
