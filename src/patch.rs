@@ -43,7 +43,9 @@ pub fn parse_patch(raw: &str) -> Result<Vec<FileChange>> {
 
 pub fn validate_relative_path(value: &str) -> Result<()> {
     let path = Path::new(value);
-    if value.is_empty() || path.components().any(|c| !matches!(c, Component::Normal(_))) {
+    if value.is_empty() || value.chars().any(char::is_control)
+        || path.components().any(|c| !matches!(c, Component::Normal(_)))
+    {
         bail!("generated path must be relative and cannot contain traversal or root components: {value}");
     }
     if value.starts_with('.') && (value == ".git" || value.starts_with(".git/")) {
