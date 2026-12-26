@@ -59,7 +59,7 @@ software-factory task show <task-id>
 software-factory task transition <task-id> ANALYZING
 ```
 
-Task state transitions are checked against the lifecycle and recorded in the audit log. Invalid transitions are rejected. The database currently persists project registration, task records and state changes; the remaining tables establish storage contracts for plans, agent messages, approvals, runs, artifacts and audit events.
+Task state transitions are checked against the lifecycle and recorded in the audit log. Invalid transitions are rejected. The database persists project registration, tasks, plans and dependency edges, agent messages, approvals, and audit events. Run and artifact workflows remain pending.
 
 The original Markdown queue runner remains available as the default command path. The persistent task workflow is being built in stages and is not yet connected to the agent scheduler.
 
@@ -74,7 +74,19 @@ software-factory agent run planner <task-id>
 software-factory agent run architect <task-id>
 ```
 
-The agent must return the strict JSON output contract. Outputs are stored in the task's agent-message history and audit log. Planner output is required to contain tasks; developer output is required to contain bounded file changes. This command records proposals only: it does not schedule tasks, modify the repository, run commands, approve a plan or commit code. The scheduler and approval workflow are still pending.
+The agent must return the strict JSON output contract. Outputs are stored in the task's agent-message history and audit log. Planner output is required to contain tasks; developer output is required to contain bounded file changes. The generic `agent run` command records proposals only.
+
+Generate a persisted dependency-aware plan and request operator approval:
+
+```bash
+software-factory plan generate <task-id>
+software-factory plan show <plan-id>
+software-factory plan approve <plan-id>
+# or:
+software-factory plan reject <plan-id>
+```
+
+Plan generation validates unique task IDs, acceptance criteria, known dependencies, self-dependencies and cycles. Plans and their normalized dependency graph are stored transactionally in SQLite. Approval records the operator decision in the approvals and audit tables and moves the parent task to `READY`; rejection returns it to `PLANNED`, allowing a replacement plan to be generated. No implementation tasks are executed yet.
 
 ## Queue a task
 
@@ -121,4 +133,6 @@ Implemented: the original local inference/ticket prototype; SQLite schema migrat
 
 Implemented additionally: eight role contracts and a PolyStrata-backed agent invocation command; structured agent outputs are persisted against their task and audited. Agent invocations currently produce proposals only and are not yet orchestrated by a planner/scheduler.
 
-Not implemented yet: scheduler integration with agent proposals, dependency-aware plan persistence/approval, project memory, real OS sandboxing/resource quotas, independent review/approval UI, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
+Implemented additionally: planner output is validated as a DAG, persisted in SQLite with normalized dependency edges, and gated by an explicit operator approval/rejection decision.
+
+Not implemented yet: automatic scheduling/execution of approved plan items, project memory, real OS sandboxing/resource quotas, independent code review and delivery approvals, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
