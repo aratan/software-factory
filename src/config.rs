@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::{env, fs, path::PathBuf};
+use crate::storage::Store;
 
 #[derive(Debug, Clone)]
 pub struct FactoryConfig {
@@ -45,8 +46,8 @@ impl FactoryConfig {
         })
     }
 
-    /// Resolve a project to its own repository and worktree namespace.
-    /// Non-default projects require FACTORY_HOME/projects/<id>.toml.
+    /// Resolve registered projects from SQLite. Legacy TOML manifests remain a
+    /// read-only migration path until existing installations have been imported.
     pub fn for_project(&self, project_id: &str) -> Result<Self> {
         if project_id == "default" {
             let mut project = self.clone();
@@ -54,15 +55,22 @@ impl FactoryConfig {
             return Ok(project);
         }
         if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-            anyhow::bail!("project id may contain only ASCII letters, digits, '-' and '_'");
+            anyhow::bail!("invalid project id");
         }
-        let manifest_path = self.projects_dir.join(format!("{project_id}.toml"));
-        let source = fs::read_to_string(&manifest_path)
-            .with_context(|| format!("reading project manifest {}", manifest_path.display()))?;
-        let manifest: ProjectManifest = toml::from_str(&source)
-            .with_context(|| format!("parsing project manifest {}", manifest_path.display()))?;
+        let db_path = self.projects_dir.parent().unwrap_or(&self.projects_dir)
+            .join("software-factory.sqlite3");
+        let store = Store::open(&db_path)?;
         let mut project = self.clone();
-        project.repo_dir = manifest.repository;
+        if let Some(record) = store.get_project(project_id)? {
+            project.repo_dir = PathBuf::from(record.repository);
+        } else {
+            let manifest_path = self.projects_dir.join(format!("{project_id}.toml"));
+            let source = fs::read_to_string(&manifest_path)
+                .with_context(|| format!("project not registered and legacy manifest missing: {}", manifest_path.display()))?;
+            let manifest: ProjectManifest = toml::from_str(&source)
+                .with_context(|| format!("parsing legacy project manifest {}", manifest_path.display()))?;
+            project.repo_dir = manifest.repository;
+        }
         project.worktrees_dir = self.worktrees_dir.join(project_id);
         Ok(project)
     }
