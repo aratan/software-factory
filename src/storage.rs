@@ -573,6 +573,24 @@ impl Store {
         Ok(())
     }
 
+    pub fn list_tasks(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<Task>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id,project_id,title,objective,status,created_at,updated_at FROM tasks
+             WHERE (?1 IS NULL OR project_id=?1) ORDER BY updated_at DESC LIMIT ?2"
+        )?;
+        let rows = statement.query_map(params![project_id, limit.min(500) as i64], |row| {
+            let status_text: String = row.get(4)?;
+            let status = TaskStatus::parse(&status_text).ok_or_else(|| rusqlite::Error::InvalidColumnType(
+                4, "status".into(), rusqlite::types::Type::Text
+            ))?;
+            Ok(Task {
+                id: row.get(0)?, project_id: row.get(1)?, title: row.get(2)?,
+                objective: row.get(3)?, status, created_at: row.get(5)?, updated_at: row.get(6)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
     pub fn task_count(&self) -> Result<i64> {
         Ok(self.connection.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?)
     }
