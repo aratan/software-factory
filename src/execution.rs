@@ -97,7 +97,7 @@ fn prepare_node(
         bail!("created repository copy resolves outside workspace");
     }
 
-    let checkout = Command::new("git").args(["checkout", "-b", &branch])
+    let checkout = Command::new("git").args(["-c", "core.hooksPath=/dev/null", "checkout", "-b", &branch])
         .current_dir(&root).output().context("creating task branch in workspace copy")?;
     if !checkout.status.success() {
         bail!("git checkout failed: {}", String::from_utf8_lossy(&checkout.stderr));
