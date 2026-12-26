@@ -59,7 +59,7 @@ software-factory task show <task-id>
 software-factory task transition <task-id> ANALYZING
 ```
 
-Task state transitions are checked against the lifecycle and recorded in the audit log. Invalid transitions are rejected. The database persists project registration, tasks, plans and dependency edges, agent messages, approvals, scheduler run records and audit events. Artifact indexing remains pending.
+Task state transitions are checked against the lifecycle and recorded in the audit log. Invalid transitions are rejected. The database persists project registration, tasks, plans and dependency edges, agent messages, approvals, scheduler run records and audit events. All task copies and generated source files are stored under `FACTORY_HOME/workspace/`. Artifact indexing remains pending.
 
 The original Markdown queue runner remains available as the default command path. The persistent task workflow is being built in stages and is not yet connected to the agent scheduler.
 
@@ -95,7 +95,7 @@ software-factory run next <plan-id>
 software-factory run status <plan-id>
 ```
 
-The scheduler claims a pending node transactionally, creates a dedicated Git branch/worktree, invokes the Developer role, validates its bounded file output and writes the patch only into that worktree. Run records and node status are persisted so failures are visible and existing worktrees are never silently reused or reset. This stage does not execute generated code, run tests, commit, push or merge.
+The scheduler claims a pending node transactionally, creates a dedicated Git branch/worktree, invokes the Developer role, validates its bounded file output and writes the patch only into that worktree. Run records and node status are persisted so failures are visible and existing worktrees are never silently reused or reset. This stage does not execute generated code, run tests, commit, push or merge. Workspace path checks constrain Software Factory file operations; because there is no OS sandbox, this is not a security boundary against arbitrary processes running with the same user permissions.
 
 For safety, only nodes whose dependencies have status `REVIEWED` are eligible. The independent review/approval workflow that advances a prepared node to `REVIEWED` is not implemented yet; therefore dependent nodes remain pending rather than consuming unreviewed predecessor output.
 
