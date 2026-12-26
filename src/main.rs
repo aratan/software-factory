@@ -35,6 +35,12 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("run") {
         return run_command(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("review") {
+        return review_command(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("memory") {
+        return memory_command(&args[1..]);
+    }
 
     let cfg = FactoryConfig::from_env()?;
     for dir in [&cfg.queue_dir, &cfg.done_dir, &cfg.failed_dir, &cfg.workspace_dir, &cfg.worktrees_dir] {
@@ -238,6 +244,97 @@ fn plan_command(args: &[String]) -> Result<()> {
 }
 
 
+
+fn review_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("run") if args.len() == 3 => {
+            let store = open_store()?;
+            let plan_id = &args[1];
+            let task_key = &args[2];
+            let (objective, acceptance_json, status, worktree, branch) =
+                store.plan_task(plan_id, task_key)?.context("plan task not found")?;
+            if status != "PATCH_READY" {
+                anyhow::bail!("review requires PATCH_READY (current: {status})");
+            }
+            let root = PathBuf::from(worktree.context("plan task has no workspace path")?);
+            let root = root.canonicalize().context("workspace copy no longer exists")?;
+            let mut context = format!(
+                "Plan: {plan_id}\nTask key: {task_key}\nObjective: {objective}\nAcceptance criteria JSON: {acceptance_json}\nBranch: {}\n",
+                branch.unwrap_or_default()
+            );
+            let diff = Command::new("git").args(["diff", "--no-ext-diff", "--unified=4", "HEAD"])
+                .current_dir(&root).output().context("collecting tracked diff")?;
+            if !diff.status.success() {
+                anyhow::bail!("could not collect tracked diff: {}", String::from_utf8_lossy(&diff.stderr));
+            }
+            context.push_str("\nTRACKED DIFF:\n");
+            context.push_str(&String::from_utf8_lossy(&diff.stdout));
+            let untracked = Command::new("git").args(["ls-files", "--others", "--exclude-standard"])
+                .current_dir(&root).output().context("listing untracked files")?;
+            if !untracked.status.success() { anyhow::bail!("could not list untracked files"); }
+            for path in String::from_utf8_lossy(&untracked.stdout).lines().take(50) {
+                let relative = Path::new(path);
+                if relative.components().any(|part| !matches!(part, std::path::Component::Normal(_))) {
+                    continue;
+                }
+                let candidate = root.join(relative);
+                if candidate.is_file() {
+                    let metadata = fs::symlink_metadata(&candidate)?;
+                    if metadata.file_type().is_symlink() || metadata.len() > 512 * 1024 {
+                        continue;
+                    }
+                    context.push_str(&format!("\nUNTRACKED FILE {path}:\n"));
+                    context.push_str(&fs::read_to_string(candidate).unwrap_or_else(|_| "[non-UTF8 omitted]".into()));
+                }
+            }
+            if context.len() > 96 * 1024 { context.truncate(96 * 1024); }
+            let parent_task_id = store.get_plan_json(plan_id)?.context("plan not found")?.0;
+            let parent = store.get_task(&parent_task_id)?.context("parent task not found")?;
+            let cfg = FactoryConfig::from_env()?.for_project(&parent.project_id)?;
+            let result = agent::invoke(&cfg, agent::AgentRole::Reviewer, &parent.project_id, &parent.id, &objective, &context)?;
+            let review_json = serde_json::to_string_pretty(&result.output)?;
+            store.save_agent_message(&parent.id, "reviewer", &result.model, &review_json)?;
+            store.save_review_result(plan_id, task_key, &review_json, "reviewer")?;
+            println!("Review stored: {plan_id}/{task_key}");
+            println!("Findings: {}", result.output.findings.len());
+            println!("Status: AWAITING_OPERATOR_APPROVAL");
+            println!("Inspect with: software-factory review show {plan_id} {task_key}");
+            Ok(())
+        }
+        Some("show") if args.len() == 3 => {
+            let review = open_store()?.plan_task_review(&args[1], &args[2])?
+                .context("review not found")?;
+            println!("{review}");
+            Ok(())
+        }
+        Some("approve") | Some("reject") if args.len() == 3 => {
+            let approve = args[0] == "approve";
+            open_store()?.decide_plan_task_review(&args[1], &args[2], approve, "operator")?;
+            println!("Plan node {} -> {}", args[2], if approve { "REVIEWED" } else { "REJECTED" });
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory review <run <plan-id> <task-key>|show <plan-id> <task-key>|approve <plan-id> <task-key>|reject <plan-id> <task-key>>"),
+    }
+}
+
+fn memory_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("put") if args.len() >= 7 => {
+            open_store()?.save_memory(&args[1], &args[2], &args[3], &args[4], &args[5], &args[6])?;
+            println!("Memory entry saved for project {}", args[1]);
+            Ok(())
+        }
+        Some("search") if args.len() >= 3 => {
+            let query = args[2..].join(" ");
+            for (kind, key, content, source, confidence) in open_store()?.search_memory(&args[1], &query, 20)? {
+                println!("[{confidence}] {kind}/{key} (source: {source})\n{content}\n");
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory memory <put <project-id> <kind> <key> <content> <source-ref> <confidence>|search <project-id> <query...>>"),
+    }
+}
+
 fn run_command(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         Some("next") if args.len() == 2 => {
@@ -255,6 +352,12 @@ fn run_command(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        Some("recover") if args.len() == 1 => {
+            let count = open_store()?.recover_interrupted_runs()?;
+            println!("Interrupted executions marked BLOCKED: {count}");
+            println!("Workspace copies were retained; inspect them before any retry.");
+            Ok(())
+        }
         Some("status") if args.len() == 2 => {
             let store = open_store()?;
             let rows = store.list_plan_tasks(&args[1])?;
@@ -266,7 +369,7 @@ fn run_command(args: &[String]) -> Result<()> {
             }
             Ok(())
         }
-        _ => anyhow::bail!("usage: software-factory run <next <plan-id>|status <plan-id>>"),
+        _ => anyhow::bail!("usage: software-factory run <next <plan-id>|status <plan-id>|recover>"),
     }
 }
 
