@@ -147,7 +147,9 @@ Dashboard binds to loopback by default. Remote access requires explicit configur
 - [x] Runner configuration resolves registered repositories from SQLite; legacy TOML manifests remain a read-only fallback.
 - [x] PolyStrata role-based agent runtime with eight role contracts and strict JSON output.
 - [x] CLI invocation of a role against a persisted task; outputs are stored in agent history and audit log.
-- [ ] Planner output persistence as approved dependency-aware plans and resumable scheduler.
+- [x] Planner output validation, DAG persistence and normalized dependency edges in SQLite.
+- [x] Plan inspection and explicit operator approval/rejection with approval/audit records.
+- [ ] Automatic scheduling, execution and crash-resume of approved plan items.
 - [ ] Sandbox, review/approval workflow, API/dashboard and delivery tooling.
 
 These checkboxes record implementation presence only, not verified behavior. The full Stage 2 campaign remains pending.
