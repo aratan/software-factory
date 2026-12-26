@@ -419,11 +419,18 @@ impl Store {
     }
 
     pub fn set_plan_task_workspace(&self, plan_id: &str, task_key: &str, worktree: &str, branch: &str) -> Result<()> {
-        let changed = self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        let changed = tx.execute(
             "UPDATE plan_tasks SET worktree=?1,branch=?2 WHERE plan_id=?3 AND task_key=?4 AND status='RUNNING'",
             params![worktree, branch, plan_id, task_key],
         )?;
         if changed != 1 { bail!("cannot record workspace for a node that is not RUNNING"); }
+        let run_changed = tx.execute(
+            "UPDATE runs SET worktree=?1,branch=?2 WHERE plan_id=?3 AND plan_task_key=?4 AND status='RUNNING'",
+            params![worktree, branch, plan_id, task_key],
+        )?;
+        if run_changed != 1 { bail!("cannot record workspace because the active run record is missing"); }
+        tx.commit()?;
         Ok(())
     }
 
