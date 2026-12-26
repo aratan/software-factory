@@ -130,7 +130,7 @@ fn assemble_delivery(
             .with_context(|| format!("reviewed workspace missing for {task_key}"))?;
         if !source_root.starts_with(&workspace) { bail!("reviewed task workspace is outside workspace"); }
         let tracked = Command::new("git").args(["diff", "--name-only", "HEAD"]).current_dir(&source_root).output()?;
-        let untracked = Command::new("git").args(["ls-files", "--others", "--exclude-standard"]).current_dir(&source_root).output()?;
+        let untracked = Command::new("git").args(["ls-files", "--others"]).current_dir(&source_root).output()?;
         if !tracked.status.success() || !untracked.status.success() {
             bail!("could not inventory reviewed task output: {task_key}");
         }
@@ -178,11 +178,16 @@ fn assemble_delivery(
         fs::write(target, bytes)?;
     }
 
-    let status = Command::new("git").args(["status", "--porcelain"]).current_dir(&root).output()?;
-    if !status.status.success() { bail!("could not inspect assembled delivery status"); }
-    if status.stdout.is_empty() { bail!("reviewed plan produced no integrated changes"); }
-    let add = Command::new("git").args(["add", "--all"]).current_dir(&root).status()?;
+    if merged.is_empty() { bail!("reviewed plan produced no integrated changes"); }
+    let mut add = Command::new("git");
+    add.args(["add", "-f", "--"]);
+    for relative in merged.keys() { add.arg(relative); }
+    let add = add.current_dir(&root).status()?;
     if !add.success() { bail!("git add failed in delivery workspace"); }
+    let status = Command::new("git").args(["status", "--porcelain"]).current_dir(&root).output()?;
+    if !status.status.success() || status.stdout.is_empty() {
+        bail!("delivery workspace has no staged changes after adding reviewed outputs");
+    }
     let commit = Command::new("git")
         .args(["-c","core.hooksPath=/dev/null","-c","user.name=Software Factory","-c","user.email=software-factory@localhost","commit","-m",&format!("Software Factory delivery {plan_id}")])
         .current_dir(&root).output()?;
