@@ -3,6 +3,7 @@ mod client;
 mod config;
 mod contracts;
 mod domain;
+mod execution;
 mod patch;
 mod planning;
 mod runner;
@@ -30,6 +31,9 @@ fn main() -> Result<()> {
     }
     if args.first().map(String::as_str) == Some("plan") {
         return plan_command(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("run") {
+        return run_command(&args[1..]);
     }
 
     let cfg = FactoryConfig::from_env()?;
@@ -230,6 +234,39 @@ fn plan_command(args: &[String]) -> Result<()> {
             Ok(())
         }
         _ => anyhow::bail!("usage: software-factory plan <generate <task-id>|show <plan-id>|approve <plan-id>|reject <plan-id>>"),
+    }
+}
+
+
+fn run_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("next") if args.len() == 2 => {
+            let store = open_store()?;
+            let cfg = FactoryConfig::from_env()?;
+            match execution::run_next(&store, &cfg, &args[1])? {
+                Some(result) => {
+                    println!("Plan task: {}", result.task_key);
+                    println!("Status: {}", result.status);
+                    if let Some(branch) = result.branch { println!("Branch: {branch}"); }
+                    if let Some(worktree) = result.worktree { println!("Worktree: {}", worktree.display()); }
+                    println!("{}", result.detail);
+                }
+                None => println!("No dependency-ready plan task. Pending nodes may require predecessor review."),
+            }
+            Ok(())
+        }
+        Some("status") if args.len() == 2 => {
+            let store = open_store()?;
+            let rows = store.list_plan_tasks(&args[1])?;
+            if rows.is_empty() { anyhow::bail!("plan not found or contains no tasks"); }
+            for (key, objective, status, worktree, branch) in rows {
+                println!("{key}\t{status}\t{objective}");
+                if let Some(branch) = branch { println!("  branch: {branch}"); }
+                if let Some(path) = worktree { println!("  worktree: {path}"); }
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory run <next <plan-id>|status <plan-id>>"),
     }
 }
 
