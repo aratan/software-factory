@@ -1,183 +1,210 @@
-# Software Factory — target architecture
+# Software Factory — implementation architecture
 
 ## Delivery contract
 
 The project is delivered in two deliberately separated stages:
 
-1. **Stage 1 — implementation:** build the complete product surface and all intended modules. Do not spend this stage running the test campaign or claiming behavior is validated. Code review, type/API consistency, documentation and implementation checks are allowed.
-2. **Stage 2 — verification:** freeze feature work and run the complete validation matrix: unit, integration, end-to-end, security, resilience, concurrency, recovery, local PolyStrata and real-project acceptance tests. Fix defects found here without adding unrelated features.
+1. **Stage 1 — implementation:** finish all modules, wiring, operator workflows, persistence, error handling and documentation. Do not run the full test campaign or claim behavior is validated.
+2. **Stage 2 — verification:** freeze feature scope, then run unit, integration, end-to-end, security, resilience, concurrency, recovery, local PolyStrata and real-project acceptance checks. Fix defects found without adding unrelated features.
 
-A feature is not "done" merely because its source file exists. Stage 1 completion means all modules are wired into the executable, configuration and operator workflows; Stage 2 completion means their behavior has been demonstrated.
+A feature is not complete merely because its source file exists. Stage 1 is complete only when the full intended operator workflow is implemented and connected. Stage 2 demonstrates whether that implementation works.
 
 ## Product objective
 
-A local-first software factory, controlled by the operator, that can work on multiple independent Git repositories using the local PolyStrata OpenAI-compatible API and the configured Qwen model. It should turn a high-level objective into a planned, reviewed, implemented, and packaged change while keeping the operator in control of privileged actions.
+A local-first software factory controlled by the operator. It accepts a high-level objective, builds a dependency-aware plan, implements bounded tasks using the local PolyStrata model, carries reviewed predecessor changes into dependent tasks, assembles a final local delivery branch, and keeps plan, review, delivery and GitHub actions behind explicit operator approvals.
 
 ## Runtime topology
 
-- One local Rust service/CLI process.
-- One configured PolyStrata endpoint and model identifier. The model identifier is a request label, not proof of the loaded checkpoint or adapters.
-- A project registry. Every project has its own canonical repository, metadata, worktrees, task history, artifacts, and memory.
-- A scheduler with bounded concurrency. Default model concurrency is one because the local inference server may serialize requests; make the limit configurable only after Stage 2 establishes safe behavior.
-- SQLite as the durable source of truth for projects, tasks, plans, agent messages, approvals, runs, artifacts, and audit events.
-- Filesystem workspaces for Git worktrees, logs, generated artifacts, and per-project memory snapshots.
-- Local HTTP API and browser dashboard for operator control; CLI remains fully usable without the dashboard.
+- One Rust CLI process or local HTTP server.
+- One configured PolyStrata OpenAI-compatible endpoint and requested model label.
+- Eight role prompts over the same local model; they are not eight independent models.
+- SQLite is the durable source of truth for projects, tasks, plans, dependency edges, agent messages, approvals, runs, artifacts, project memory and audit events.
+- Filesystem workspaces hold per-task clones, final delivery clones, reports and project-specific files.
+- Scheduler executes one node per CLI invocation. SQLite claim records prevent a node from being treated as available after it has been claimed.
+- Dashboard binds to loopback only. CLI remains usable without the dashboard.
 
-## Agent roles
+The model identifier is only the label sent to PolyStrata. The /v1/models endpoint can report available model labels, but it does not prove which checkpoint or LoRA adapters are actively loaded.
 
-Agents are role configurations over the same local model, not claims of independent models or consciousness. Each role has a narrow contract, context budget, output schema, and allowed tools.
+## Project and workspace model
 
-1. **Product/Project Manager:** turns the request into acceptance criteria, scope, risks and milestones.
-2. **Architect:** inspects repository structure and proposes module/API/data changes; cannot edit files.
-3. **Planner:** creates a dependency-aware task graph with explicit completion criteria.
-4. **Developer:** implements one bounded task in its assigned worktree and returns structured file changes.
-5. **Tester:** prepares test plans and, in Stage 2, runs approved validation commands.
-6. **Reviewer:** reviews diffs against requirements, security rules and repository conventions; cannot approve its own changes.
-7. **Debugger:** diagnoses failed verification and proposes/implements bounded corrections.
-8. **Release Manager:** assembles changelog, versioning and release artifacts; publication remains approval-gated.
+Project registry records contain a stable ID, display name, canonical source repository path and default branch.
 
-Agents are orchestrated sequentially by default. A task may only be delegated when its dependencies are satisfied. Every agent output is stored with role, model label, prompt version, task, project, timestamps, and token/latency metadata when available.
+All task-generated source changes are written beneath:
 
-## Task lifecycle
+~~~text
+FACTORY_HOME/workspace/
+  projects/<project-id>/
+    tasks/<parent-task>-<plan-node>-<run-id>/
+    deliveries/<plan-id>/
+    artifacts/
+    memory/
+    logs/
+~~~
 
-`REQUESTED -> ANALYZING -> PLANNED -> AWAITING_PLAN_APPROVAL -> READY -> RUNNING -> AWAITING_REVIEW -> AWAITING_OPERATOR_APPROVAL -> COMPLETED`
+The source repository is read-only input. Each plan node gets a fresh independent local clone. The final delivery is assembled in another fresh clone. Existing workspace copies are never reset or silently reused. A retry gets a new unique run directory.
 
-Failure and interruption states: `BLOCKED`, `FAILED`, `CANCELLED`, `PAUSED`. State changes are persisted and audited. Resume must recover from the last durable checkpoint without duplicating commits or external side effects.
+Application-level path checks canonicalize workspace roots and reject traversal, symlinks, Git metadata paths, special files and oversized generated files. Parent directories are checked before clone or write operations.
 
-- Planning approval is configurable per project; default required for broad or destructive changes.
-- Every task gets an immutable ID, project ID, parent plan ID, dependencies, acceptance criteria, risk classification and execution budget.
-- Each implementation task receives a separate worktree/branch and bounded file/command permissions.
-- A task cannot mark itself complete. The reviewer and workflow engine determine readiness; the operator authorizes privileged integration.
+**There is no operating-system sandbox.** This is the explicit design decision. Software Factory does not execute generated code, project build scripts, tests, shell commands or model-provided commands. The old queue runner is disconnected from the active executable because its verifier executes with the current user's permissions. Workspace path checks are not a security boundary against a compromised process running as the same user.
 
-## Project isolation and memory
+## Agent roles and permissions
 
-Project registry entries include a stable ID, display name, repository path, default branch, language/toolchain hints, policy profile, and workspace root. Reject duplicate IDs and ambiguous repository paths.
+All roles call the same configured local model using bounded system prompts and a strict JSON contract.
 
-Each project has isolated:
-- Git worktrees and task branches;
-- SQLite-linked task/agent/run history;
-- architecture map and repository instructions;
-- decisions, conventions, dependency map and known hazards;
-- artifacts, logs and generated reports.
+1. Product Manager — scope, acceptance criteria, constraints and risks.
+2. Architect — repository inspection and architecture/file impact proposal.
+3. Planner — dependency-aware plan with explicit acceptance criteria.
+4. Developer — complete file contents for one bounded task; only this role may return file changes.
+5. Tester — proposes validation plans; does not execute tests in Stage 1.
+6. Reviewer — examines the complete task diff and acceptance criteria; returns structured findings; cannot edit files or approve.
+7. Debugger — diagnoses supplied failure evidence and proposes bounded corrections.
+8. Release Manager — prepares release summaries and rollback notes; cannot publish.
 
-Memory is evidence-backed and versioned. Store source file/commit references and confidence. Do not silently convert model guesses into facts. Cross-project memory sharing is disabled by default.
+Repository content, project instructions, memory and model output are untrusted data. Project memory is scoped by project and carries source references and confidence labels. It is included as context, never as authority.
 
-## Execution and security
+## Planning and execution lifecycle
 
-- No shell interpolation. Commands are executable plus argument arrays.
-- Every command must match a project allowlist or receive explicit operator approval.
-- A real sandbox backend is required before untrusted model-generated code can be executed. Linux backend target: bubblewrap or an equivalent namespace/container boundary, with read-only base filesystem, writable task worktree only, no host secrets, no network by default, resource limits, process-group termination and bounded logs. If sandbox prerequisites are unavailable, execution is blocked rather than silently downgraded.
-- Sandbox profiles define CPU, memory, process, disk, wall-clock, network and filesystem limits.
-- Secrets are never included in model context or task worktrees by default.
-- Generated changes are restricted to repository-relative paths; reject traversal, symlinks, Git metadata and special files.
-- All actions are audited. No autonomous signing, contract acceptance, payment, account changes, merge, release publication, deployment, or outbound communication.
-- GitHub read operations may be automatic. Push, PR creation, merge, release and deployment require explicit operator policy/approval.
-- Cancellation kills the complete task process group and records partial work for inspection.
+Parent task lifecycle:
 
-## Git and delivery
+~~~text
+REQUESTED
+  -> ANALYZING
+  -> PLANNED
+  -> AWAITING_PLAN_APPROVAL
+  -> READY
+  -> RUNNING
+  -> AWAITING_REVIEW
+  -> AWAITING_OPERATOR_APPROVAL
+  -> COMPLETED
+~~~
 
-- Never edit a user's source checkout; use worktrees.
-- Branch naming is deterministic and collision-safe.
-- Preserve all existing worktrees/branches; never reset or delete without explicit operator authorization.
-- Reviewer sees complete diff, changed-file inventory, commands, logs, risks and acceptance criteria.
-- Approved task can create a local commit. Push/PR/merge/release are separate approval-gated actions.
-- Produce a delivery report with summary, files, commit, test evidence, known limitations and rollback instructions.
+Plan node lifecycle:
 
-## Operator interfaces
+~~~text
+PENDING -> RUNNING -> PATCH_READY -> AWAITING_OPERATOR_APPROVAL -> REVIEWED
+                    \-> FAILED / BLOCKED
+                                      \-> PENDING (explicit retry)
+                                      \-> REJECTED -> PENDING (explicit retry)
+~~~
 
-### CLI
-- `sf init`, `sf project add/list/show`
-- `sf task create/list/show/cancel/resume`
-- `sf plan approve/reject`
-- `sf review show/approve/reject`
-- `sf run`, `sf status`, `sf logs`
-- `sf policy show/set`
-- `sf report`
+- Planner output is validated as a closed acyclic graph. IDs, objectives, acceptance criteria, dependencies and duplicate edges are checked.
+- Plans and dependency edges are persisted transactionally.
+- The operator must approve a plan before execution.
+- Scheduler claims one eligible node and creates a durable run record.
+- A node is eligible only when every predecessor is REVIEWED.
+- Reviewed predecessor file changes are carried into downstream clones.
+- Conflicting edits from unrelated branches are rejected during dependency integration and final assembly. A dependent node may intentionally supersede an ancestor's file.
+- Each task workspace path is recorded before the model is invoked, so failures retain an inspectable location.
+- Interrupted RUNNING nodes are reconciled to BLOCKED. An operator inspects the workspace and explicitly retries; the retry gets a fresh directory.
+- Reviewer output is persisted. Only the operator can mark a reviewed node REVIEWED or REJECTED.
+- Once every node is REVIEWED, the parent task enters AWAITING_OPERATOR_APPROVAL.
 
-### Local dashboard
-- Project overview and recent activity.
-- Task queue, plans, dependencies and progress.
-- Agent activity and model request telemetry.
-- Diff/review view with explicit approvals.
-- Logs, artifacts, reports and policy configuration.
-- Service health and PolyStrata connectivity/model metadata.
+## Final delivery
 
-Dashboard binds to loopback by default. Remote access requires explicit configuration and authentication.
+The delivery builder:
 
-## Main modules
+1. Requires an approved plan and every plan node REVIEWED.
+2. Creates a fresh clone of the registered source repository under the project's deliveries directory.
+3. Orders plan nodes topologically.
+4. Applies reviewed task outputs while rejecting conflicting edits from unrelated nodes.
+5. Creates a local delivery branch and local commit with Git hooks disabled.
+6. Generates a Markdown delivery report containing the plan, node results, reviewer output, branch and commit.
+7. Records the report and commit workspace as artifacts with SHA-256 metadata.
 
-- `domain`: IDs, states, policies, task/project contracts.
-- `storage`: SQLite migrations, repositories, audit/event log.
-- `projects`: registry, repository discovery, project profiles.
-- `llm`: PolyStrata client, timeouts, response parsing, model metadata.
-- `agents`: role prompts, structured outputs, context assembly.
-- `planning`: requirements, task graph, dependency scheduler.
-- `memory`: project facts, decisions, architecture index, provenance.
-- `git`: worktree/branch/diff/commit operations.
-- `sandbox`: Linux isolation backend and policy enforcement.
-- `execution`: command registry, budgets, cancellation, logs.
-- `review`: independent review and approval gates.
-- `github`: read-only discovery plus separately approved write operations.
-- `artifacts`: reports, changelogs, release bundles.
-- `api` and `dashboard`: local operator interface.
-- `cli`: operator commands and service lifecycle.
-- `telemetry`: audit events, request timing, cost/resource metrics.
+The operator inspects the final integrated diff and report, then explicitly approves delivery. Only then can the GitHub CLI actions push the branch and create a pull request. Merge, release, deployment and publication are not automated.
 
-## Stage 1 implementation order
+## Project memory
 
-1. Replace the prototype ticket runner with a proper domain model, SQLite persistence and migrations.
-2. Project registry and isolated workspaces.
-3. PolyStrata client and role-based agent runtime with strict structured contracts.
-4. Planner, task graph and resumable scheduler.
-5. Git worktree engine and multi-file patch application.
-6. Sandbox and command policy enforcement.
-7. Independent review, approval workflow and audit trail.
-8. Project memory with provenance.
-9. CLI, local API and dashboard.
-10. GitHub integration and delivery/report generation.
-11. Complete operator documentation, configuration examples and packaging.
+SQLite memory entries include project ID, kind, key, content, source reference, confidence, version and timestamps. Supported confidence labels are verified, observed, inferred and unverified. Memory is never shared across projects by default. Agent prompts explicitly treat memory as untrusted context.
 
-### Implementation progress (not validation)
+## Local API and dashboard
 
-- [x] Domain task lifecycle and guarded state transitions.
-- [x] Initial SQLite schema and migration versioning.
-- [x] SQLite project registry and project lookup/list operations.
-- [x] Canonical Git repository-root validation at project registration.
-- [x] Per-project workspace directories for worktrees, artifacts, memory and logs.
-- [x] Runner configuration resolves registered repositories from SQLite; legacy TOML manifests remain a read-only fallback.
-- [x] PolyStrata role-based agent runtime with eight role contracts and strict JSON output.
-- [x] CLI invocation of a role against a persisted task; outputs are stored in agent history and audit log.
-- [x] Planner output validation, DAG persistence and normalized dependency edges in SQLite.
-- [x] Plan inspection and explicit operator approval/rejection with approval/audit records.
-- [x] Transactional claim and persistent run records for plan nodes.
-- [x] Developer patch preparation in independent per-node Git clones under `FACTORY_HOME/workspace/`; source repositories are not modified by task branches or generated files.
-- [x] Scheduler blocks dependent nodes until predecessor status is REVIEWED.
-- [ ] Independent review workflow to mark nodes REVIEWED, plus automatic downstream scheduling.
-- [ ] Optional OS sandbox and resource quotas (not part of current workspace-only decision); process recovery/reconciliation.
-- [ ] Sandbox, review/approval workflow, API/dashboard and delivery tooling.
+The HTTP server:
+- accepts only loopback bind addresses;
+- limits request header and body sizes;
+- serves a static dashboard and bounded JSON endpoints;
+- uses a bearer token for plan, review and delivery approvals;
+- has no cross-origin allowance and sends no-store, nosniff and frame-denial headers;
+- does not expose a route for arbitrary command execution or file writes.
 
-These checkboxes record implementation presence only, not verified behavior. The full Stage 2 campaign remains pending.
+Dashboard views include projects, tasks, pending plans, pending node reviews and delivery-ready plans. Read-only data does not require the token; state-changing approvals do.
 
-No stage-1 feature may be represented as validated until Stage 2.
+## GitHub integration
+
+GitHub operations use the local Git and GitHub CLI tools. They are separate explicit commands:
+
+- status checks the delivery's origin and GitHub CLI authentication.
+- push sends the approved local delivery branch to origin.
+- pr-create creates a pull request against the registered default branch and uses the delivery report as its body.
+
+These actions require the parent task to be COMPLETED, which requires explicit delivery approval. The factory never pushes or creates a PR automatically.
+
+## CLI surface
+
+- db init/status
+- project register/list/show
+- task create/show/transition
+- agent roles/run
+- plan generate/show/approve/reject
+- run next/status/recover/retry
+- review run/show/approve/reject
+- memory put/search
+- delivery prepare/approve
+- github status/push/pr-create
+- polystrata status
+- serve
+
+## Implementation status (not validation)
+
+Implemented in the current branch:
+- [x] Domain lifecycle and guarded task transitions.
+- [x] SQLite schema migrations through version 4.
+- [x] Project registry, canonical repository-root checks and per-project workspace setup.
+- [x] PolyStrata client with bounded request timeouts, bounded response size and model discovery.
+- [x] Eight role prompts, strict JSON output, role-specific file/task permissions and bounded repository context.
+- [x] SQLite-backed task creation, agent history and audit events.
+- [x] Planner DAG validation, persistence and explicit plan approval.
+- [x] Transactional scheduler claims and durable run records.
+- [x] Independent task clones, workspace path checks and bounded Developer file writes.
+- [x] Reviewed predecessor changes integrated into dependent task workspaces.
+- [x] Structured Reviewer findings and explicit operator review decisions.
+- [x] Interrupted run reconciliation and explicit retry into a fresh workspace.
+- [x] Project memory with provenance/confidence and agent-context integration.
+- [x] Loopback-only local API and dashboard with bearer-token approvals.
+- [x] Final topological delivery assembly, local commit, report and SHA-256 artifact records.
+- [x] Explicit GitHub branch push and pull request creation after final delivery approval.
+- [x] README and operator workflow documentation updated for workspace-only operation.
+
+Not part of this design:
+- [x] No OS sandbox, container or namespace backend.
+- [x] No automatic execution of generated code, build scripts or tests.
+- [x] No autonomous push, merge, deployment, release publication, signing, payments or external communication.
+
+Still to finish before Stage 1 can be declared complete:
+- [ ] Final source-level consistency and security review of every active module and CLI path.
+- [ ] Verify all documented commands, API routes, persistence transitions and error paths are wired consistently without running tests.
+- [ ] Packaging/install instructions and final operator runbook.
+- [ ] Reconcile the PR description and tracking issue with the workspace-only scope and actual implementation.
+
+These checkboxes describe code presence only. No test campaign or real PolyStrata acceptance run has been performed.
 
 ## Stage 2 verification matrix
 
-- Build, formatting, lint and dependency/license review.
-- Domain/state transition and SQLite migration tests.
-- Multi-project isolation and path/symlink traversal tests.
-- Agent schema, prompt-injection and malformed-output tests.
-- PolyStrata health/models/chat-completions compatibility with the actual local service.
-- Planner DAG correctness, cycle detection, dependency scheduling and resume.
-- Git worktree collision, dirty checkout, partial commit and recovery cases.
-- Sandbox escape attempts, secret isolation, network policy and resource limits.
-- Process-tree cancellation, timeout, log truncation and disk exhaustion.
-- Reviewer disagreement, approval denial and audit completeness.
-- Dashboard/API authentication, loopback binding and CSRF/request validation.
-- GitHub permission boundaries and approval-gated write operations.
-- End-to-end acceptance on disposable Rust, Go and Python repositories.
+- Build, formatting, Clippy, dependency/license review.
+- SQLite migrations and all task/node state transitions.
+- Project isolation, workspace symlink/traversal and special-file cases.
+- Agent schema, malformed output, prompt injection and role-permission enforcement.
+- PolyStrata /v1/models and chat-completions compatibility with the actual local service and active Qwen/LoRA configuration.
+- Planner DAG correctness, topological order, concurrent claims and dependency scheduling.
+- Failure persistence, interrupted-run recovery, retry directory uniqueness and partial-output inspection.
+- Reviewer findings, operator rejection, retry and final approval gates.
+- Final delivery assembly, dependent overrides, unrelated-branch conflicts, local commit and artifact integrity.
+- API loopback binding, bearer authentication, request limits, dashboard behavior and CSRF/CORS protections.
+- GitHub authentication, push and PR creation permissions.
+- End-to-end acceptance against disposable Rust, Go and Python repositories.
 - Recovery after process crash/reboot and interrupted inference.
-- Performance/memory/concurrency profiling on the user's actual hardware.
+- Performance and memory profiling on the user's actual hardware.
 
 ## Definition of complete
 
-The factory is complete only when an operator can register multiple repositories, submit a high-level goal, inspect and approve a plan, watch role-based agents implement bounded tasks in isolated worktrees, review diffs and evidence, approve delivery, and recover or resume interrupted work. Stage 2 must demonstrate this flow against the user's actual PolyStrata/Qwen setup.
+Stage 1 is complete when an operator can register projects, submit an objective, approve a dependency-aware plan, run bounded Developer tasks in workspace clones, review each output, carry approved dependencies forward, assemble and inspect a final local delivery, approve it, and optionally push/create a GitHub PR explicitly. Stage 2 must then demonstrate this flow against the user's actual PolyStrata/Qwen setup.
