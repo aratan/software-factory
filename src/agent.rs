@@ -46,7 +46,7 @@ impl AgentRole {
             Self::Planner => "Create a dependency-aware sequence of small implementation tasks. Each task needs an ID, objective and acceptance criteria. Avoid cycles and unrelated work.",
             Self::Developer => "Implement only the assigned bounded task. Return complete changed file contents. Do not run commands, claim tests passed, access networks or modify files outside the repository.",
             Self::Tester => "Prepare a validation plan and identify missing evidence. Do not claim tests were run; this role only proposes checks during implementation stage.",
-            Self::Reviewer => "Review supplied changes against the objective, correctness and security. Identify concrete findings and severity. Never approve your own changes.",
+            Self::Reviewer => "Independently review the complete diff against the objective and acceptance criteria. Inspect correctness, security, regressions, maintainability and scope. Return findings with severity (critical, high, medium, low), file path and concrete evidence. Do not invent test results. An empty findings array means no findings were identified, not that tests passed. Never approve or modify files.",
             Self::Debugger => "Diagnose the supplied failure evidence and propose the smallest corrective change. Separate observed facts from hypotheses.",
             Self::ReleaseManager => "Prepare a release summary, changelog entries, known limitations and rollback notes. Do not publish, push, tag or deploy.",
         }
@@ -67,6 +67,18 @@ pub struct AgentOutput {
     pub tasks: Vec<PlannedTask>,
     #[serde(default)]
     pub files: Vec<FileChange>,
+    #[serde(default)]
+    pub findings: Vec<ReviewFinding>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewFinding {
+    pub severity: String,
+    pub path: String,
+    pub description: String,
+    #[serde(default)]
+    pub recommendation: String,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
