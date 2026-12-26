@@ -1,6 +1,7 @@
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, path::{Component, Path, PathBuf}, process::Command};
+use uuid::Uuid;
 
 use crate::{config::FactoryConfig, snapshot, storage::Store};
 
@@ -33,7 +34,9 @@ pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str
     if !artifact_dir.starts_with(&workspace) {
         bail!("artifact directory resolves outside workspace");
     }
-    let path = artifact_dir.join(format!("delivery-{plan_id}.md"));
+    let delivery_name = delivery_root.file_name().and_then(|name| name.to_str())
+        .context("delivery workspace has no valid name")?;
+    let path = artifact_dir.join(format!("delivery-{delivery_name}.md"));
     if path.exists() {
         bail!("delivery report already exists; refusing to overwrite {}", path.display());
     }
@@ -99,7 +102,8 @@ fn assemble_delivery(
     fs::create_dir_all(&deliveries)?;
     let deliveries = deliveries.canonicalize()?;
     if !deliveries.starts_with(&workspace) { bail!("deliveries directory resolves outside workspace"); }
-    let destination = deliveries.join(plan_id);
+    let attempt_id = Uuid::new_v4().to_string();
+    let destination = deliveries.join(format!("{plan_id}-{attempt_id}"));
     if destination.exists() {
         bail!("delivery workspace already exists; refusing to reuse it: {}", destination.display());
     }
