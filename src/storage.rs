@@ -206,6 +206,16 @@ impl Store {
         ).optional().map_err(Into::into)
     }
 
+    pub fn save_agent_message(&self, task_id: &str, role: &str, model: &str, content: &str) -> Result<()> {
+        let task = self.get_task(task_id)?.context("task not found")?;
+        self.connection.execute(
+            "INSERT INTO agent_messages(id,task_id,role,model,prompt_version,content,created_at) VALUES(?1,?2,?3,?4,'v1',?5,?6)",
+            params![Uuid::new_v4().to_string(), task_id, role, model, content, now_ms()],
+        )?;
+        self.audit(Some(&task.project_id), Some(task_id), "AGENT_MESSAGE_RECORDED", role, "{}")?;
+        Ok(())
+    }
+
     pub fn task_count(&self) -> Result<i64> {
         Ok(self.connection.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?)
     }
