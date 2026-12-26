@@ -37,7 +37,7 @@ fn main() -> Result<()> {
     }
 
     let cfg = FactoryConfig::from_env()?;
-    for dir in [&cfg.queue_dir, &cfg.done_dir, &cfg.failed_dir, &cfg.worktrees_dir] {
+    for dir in [&cfg.queue_dir, &cfg.done_dir, &cfg.failed_dir, &cfg.workspace_dir, &cfg.worktrees_dir] {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let mut tickets = fs::read_dir(&cfg.queue_dir)?.filter_map(std::result::Result::ok)
@@ -133,8 +133,8 @@ fn project_command(args: &[String]) -> Result<()> {
                 &args[1], &args[2], repository.to_str().context("repository path is not UTF-8")?, branch
             )?;
             let home = env::var_os("FACTORY_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".factory"));
-            let workspace = home.join("projects").join(&project.id);
-            for name in ["worktrees", "artifacts", "memory", "logs"] {
+            let workspace = home.join("workspace").join("projects").join(&project.id);
+            for name in ["tasks", "artifacts", "memory", "logs"] {
                 fs::create_dir_all(workspace.join(name))?;
             }
             println!("Registered project {} ({})", project.name, project.id);
@@ -155,7 +155,7 @@ fn project_command(args: &[String]) -> Result<()> {
             println!("Repository: {}", project.repository);
             println!("Default branch: {}", project.default_branch);
             let home = env::var_os("FACTORY_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".factory"));
-            println!("Workspace: {}", home.join("projects").join(&project.id).display());
+            println!("Workspace: {}", home.join("workspace").join("projects").join(&project.id).display());
             Ok(())
         }
         _ => anyhow::bail!("usage: software-factory project <register <id> <name> <repository> [default-branch]|list|show <id>>"),
