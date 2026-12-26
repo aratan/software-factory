@@ -43,8 +43,10 @@ pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str
 
     let mut report = String::new();
     report.push_str("# Software Factory delivery report\n\n");
+    let delivery_relative = delivery_root.strip_prefix(&workspace)
+        .context("delivery workspace is outside workspace root")?.to_string_lossy();
     report.push_str(&format!("- Plan: {plan_id}\n- Parent task: {task_id}\n- Project: {}\n- Generated: {}\n- Integrated workspace: {}\n- Delivery branch: {}\n- Local commit: {}\n\n",
-        task.project_id, now_iso(), delivery_root.display(), delivery_branch, delivery_commit));
+        task.project_id, now_iso(), delivery_relative, delivery_branch, delivery_commit));
     let changed_files = git_output(&delivery_root, &["show", "--pretty=format:", "--name-only", "HEAD"])?;
     let diff_stat = git_output(&delivery_root, &["show", "--stat", "--oneline", "HEAD"])?;
     report.push_str("## Integrated change\n\n");
@@ -61,8 +63,10 @@ pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str
         .unwrap_or_else(|_| "Plan summary unavailable".into())));
     report.push_str("## Reviewed implementation nodes\n\n");
     for (key, objective, status, worktree, branch) in rows {
+        let workspace_label = worktree.as_deref().and_then(|path| Path::new(path).strip_prefix(&workspace).ok())
+            .map(|path| path.to_string_lossy().to_string()).unwrap_or_else(|| "not recorded".into());
         report.push_str(&format!("### {key}\n\n- Status: {status}\n- Objective: {objective}\n- Branch: {}\n- Workspace: {}\n\n",
-            branch.unwrap_or_default(), worktree.unwrap_or_default()));
+            branch.unwrap_or_default(), workspace_label));
         if let Some(review) = store.plan_task_review(plan_id, &key)? {
             report.push_str("Reviewer output:\n\n");
             report.push_str(&review);
