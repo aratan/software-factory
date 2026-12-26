@@ -88,7 +88,7 @@ fn prepare_node(
     let source_text = source_repo.to_str().context("source repository path is not UTF-8")?;
     let destination_text = workspace_copy.to_str().context("workspace path is not UTF-8")?;
     let clone = Command::new("git")
-        .args(["clone", "--no-hardlinks", "--local", "--", source_text, destination_text])
+        .args(["clone", "--no-hardlinks", "--local", "--branch", &project_cfg.default_branch, "--", source_text, destination_text])
         .output().context("creating independent repository copy inside workspace")?;
     if !clone.status.success() {
         bail!("git clone failed: {}", String::from_utf8_lossy(&clone.stderr));
