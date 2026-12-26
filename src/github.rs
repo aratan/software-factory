@@ -28,7 +28,7 @@ pub fn status(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<()> {
 
 pub fn push(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<()> {
     let (task, _project_cfg, delivery) = approved_delivery(store, cfg, plan_id)?;
-    let remote_url = git_output(&delivery, &["remote", "get-url", "origin"])?;
+    let remote_url = sanitize_remote(&git_output(&delivery, &["remote", "get-url", "origin"])?);
     if !is_github_remote(&remote_url) {
         bail!("origin is not a GitHub remote: {remote_url}");
     }
@@ -129,6 +129,13 @@ fn sanitize_remote(remote: &str) -> String {
     if let Some(rest) = remote.strip_prefix("http://") {
         let without_userinfo = rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest);
         return format!("http://{without_userinfo}");
+    }
+    if let Some(rest) = remote.strip_prefix("ssh://") {
+        let host_path = rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest);
+        return format!("ssh://git@{host_path}");
+    }
+    if let Some((_, host_path)) = remote.rsplit_once('@') {
+        if host_path.starts_with("github.com:") { return format!("git@{host_path}"); }
     }
     remote.to_string()
 }
