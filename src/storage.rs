@@ -544,6 +544,30 @@ impl Store {
         Ok(count)
     }
 
+    pub fn ordered_reviewed_plan_tasks(&self, plan_id: &str) -> Result<Vec<(String,String,String,String)>> {
+        let mut statement = self.connection.prepare(
+            "WITH RECURSIVE depths(task_key, depth) AS (
+                SELECT pt.task_key, 0 FROM plan_tasks pt
+                WHERE pt.plan_id=?1 AND NOT EXISTS (
+                    SELECT 1 FROM plan_dependencies d WHERE d.plan_id=pt.plan_id AND d.task_key=pt.task_key
+                )
+                UNION ALL
+                SELECT d.task_key, depths.depth+1 FROM plan_dependencies d
+                JOIN depths ON d.depends_on=depths.task_key WHERE d.plan_id=?1
+             ), ranked AS (
+                SELECT task_key, MAX(depth) AS depth FROM depths GROUP BY task_key
+             )
+             SELECT pt.task_key,pt.objective,pt.worktree,pt.branch
+             FROM ranked r JOIN plan_tasks pt ON pt.plan_id=?1 AND pt.task_key=r.task_key
+             WHERE pt.status='REVIEWED' AND pt.worktree IS NOT NULL AND pt.branch IS NOT NULL
+             ORDER BY r.depth,pt.position"
+        )?;
+        let rows = statement.query_map([plan_id], |row| {
+            Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?))
+        })?;
+        rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
     pub fn reviewed_ancestor_workspaces(&self, plan_id: &str, task_key: &str) -> Result<Vec<(String,String)>> {
         let mut statement = self.connection.prepare(
             "WITH RECURSIVE ancestors(task_key) AS (
