@@ -150,10 +150,10 @@ Dashboard binds to loopback by default. Remote access requires explicit configur
 - [x] Planner output validation, DAG persistence and normalized dependency edges in SQLite.
 - [x] Plan inspection and explicit operator approval/rejection with approval/audit records.
 - [x] Transactional claim and persistent run records for plan nodes.
-- [x] Developer patch preparation in dedicated per-node Git worktrees; no generated code is executed.
+- [x] Developer patch preparation in independent per-node Git clones under `FACTORY_HOME/workspace/`; source repositories are not modified by task branches or generated files.
 - [x] Scheduler blocks dependent nodes until predecessor status is REVIEWED.
 - [ ] Independent review workflow to mark nodes REVIEWED, plus automatic downstream scheduling.
-- [ ] Sandboxed command execution, resource quotas and crash recovery/reconciliation.
+- [ ] Optional OS sandbox and resource quotas (not part of current workspace-only decision); process recovery/reconciliation.
 - [ ] Sandbox, review/approval workflow, API/dashboard and delivery tooling.
 
 These checkboxes record implementation presence only, not verified behavior. The full Stage 2 campaign remains pending.
