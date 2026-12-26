@@ -81,9 +81,7 @@ pub struct PlannedTask {
 }
 
 pub struct AgentResult {
-    pub role: AgentRole,
     pub model: String,
-    pub raw_content: String,
     pub output: AgentOutput,
 }
 
@@ -129,5 +127,5 @@ pub fn invoke(
             bail!("agent file exceeds {} bytes: {}", MAX_FILE_BYTES, file.path);
         }
     }
-    Ok(AgentResult { role, model: cfg.model.clone(), raw_content: raw, output })
+    Ok(AgentResult { model: cfg.model.clone(), output })
 }
