@@ -20,7 +20,7 @@ pub fn execute_task(cfg: &FactoryConfig, task: &TaskSpec) -> Result<RunOutcome> 
     validate_task(task)?;
     let project_cfg = cfg.for_project(&task.project_id)?;
     let repo = project_cfg.repo_dir.canonicalize()
-        .with_context(|| format!("repository not found: {}", cfg.repo_dir.display()))?;
+        .with_context(|| format!("repository not found: {}", project_cfg.repo_dir.display()))?;
     ensure_clean_checkout(&repo)?;
     let branch = format!("factory/{}", task.id);
     let branch_ref = format!("refs/heads/{branch}");
