@@ -1,14 +1,17 @@
 # Software Factory
 
-A local-first software factory written in Rust. It sends coding tasks to an OpenAI-compatible local inference endpoint (for example PolyStrata at `127.0.0.1:8081`), writes the proposed replacement into a dedicated Git worktree, runs a trusted local verification command, and commits successful work to a task branch.
+A local-first software factory written in Rust. It sends coding tasks to PolyStrata's OpenAI-compatible local inference API, writes the proposed replacement into a dedicated Git worktree, runs an operator-configured verification command, and commits successful work to a task branch.
 
-## MVP scope
+## Local inference configuration
 
-- Local model endpoint; no hosted model dependency.
-- One existing target file per task.
-- Bounded retries and isolated Git worktrees.
-- Verification without `sh -c` and a branch commit on success.
-- No automatic push, pull request, merge, deployment, dependency installation, or release.
+The defaults match the local PolyStrata instance used for development:
+
+- API: `http://127.0.0.1:8081/v1/chat/completions`
+- Model identifier: `swift-qwen4-35b-a3b-iq2`
+- Temperature: `0.15`
+- Maximum generated tokens: `4096`
+
+PolyStrata accepts OpenAI-compatible Chat Completions requests. Set `POLYSTRATA_MODEL` only if the server expects a different identifier. If API-key authentication is enabled, set `POLYSTRATA_API_KEY`; the key is read from the environment and is never written to task files or logs.
 
 ## Configure
 
@@ -16,10 +19,10 @@ A local-first software factory written in Rust. It sends coding tasks to an Open
 export FACTORY_HOME="$HOME/.local/share/software-factory"
 export TARGET_REPO="$HOME/projects/your-repository"
 export POLYSTRATA_URL="http://127.0.0.1:8081/v1/chat/completions"
-export POLYSTRATA_MODEL="your-loaded-local-model"
+export POLYSTRATA_MODEL="swift-qwen4-35b-a3b-iq2"
+# Optional, only when PolyStrata has API-key authentication enabled:
+# export POLYSTRATA_API_KEY="..."
 ```
-
-Set `POLYSTRATA_MODEL` to the exact model identifier accepted by PolyStrata. The default is deliberately generic; it does not assume a particular Qwen checkpoint or LoRA.
 
 ## Queue a task
 
