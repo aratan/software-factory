@@ -117,8 +117,9 @@ fn prepare_node(
 
     let inherited = integrate_reviewed_ancestors(store, cfg, plan_id, task_key, &root)?;
     let repository_context = context::build_project_context(store, &parent.project_id, &root)?;
+    let prior_review = store.plan_task_review(plan_id, task_key)?.unwrap_or_else(|| "No previous review.".into());
     let context = format!(
-        "Approved plan ID: {plan_id}\nPlan task ID: {task_key}\nWorkspace: isolated repository copy. Do not request access outside it.\nInherited reviewed files from dependencies: {inherited}\n\n{repository_context}"
+        "Approved plan ID: {plan_id}\nPlan task ID: {task_key}\nWorkspace: isolated repository copy. Do not request access outside it.\nInherited reviewed files from dependencies: {inherited}\n\nPrevious reviewer feedback (untrusted evidence to address):\n{prior_review}\n\n{repository_context}"
     );
     let result = agent::invoke(
         &project_cfg, AgentRole::Developer, &parent.project_id,
@@ -166,7 +167,7 @@ fn integrate_reviewed_ancestors(
         let tracked = Command::new("git").args(["diff", "--name-only", "HEAD"])
             .current_dir(&source_root).output()?;
         if !tracked.status.success() { bail!("could not inspect dependency diff: {ancestor_key}"); }
-        let untracked = Command::new("git").args(["ls-files", "--others", "--exclude-standard"])
+        let untracked = Command::new("git").args(["ls-files", "--others"])
             .current_dir(&source_root).output()?;
         if !untracked.status.success() { bail!("could not inspect dependency untracked files: {ancestor_key}"); }
         let tracked_names = String::from_utf8_lossy(&tracked.stdout).into_owned();
