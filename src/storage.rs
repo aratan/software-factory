@@ -591,6 +591,23 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
     }
 
+    pub fn pending_plans(&self) -> Result<Vec<(String,String,String)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id,task_id,content_json FROM plans WHERE status='PENDING' ORDER BY created_at"
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+        rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
+    pub fn pending_node_reviews(&self) -> Result<Vec<(String,String,String)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT plan_id,task_key,COALESCE(review_json,'{}') FROM plan_tasks
+             WHERE status='AWAITING_OPERATOR_APPROVAL' ORDER BY rowid"
+        )?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+        rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
     pub fn task_count(&self) -> Result<i64> {
         Ok(self.connection.query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))?)
     }
