@@ -10,6 +10,7 @@ mod github;
 mod patch;
 mod planning;
 mod storage;
+mod snapshot;
 
 use anyhow::{Context, Result};
 use config::FactoryConfig;
@@ -250,10 +251,30 @@ fn review_command(args: &[String]) -> Result<()> {
             if status != "PATCH_READY" {
                 anyhow::bail!("review requires PATCH_READY (current: {status})");
             }
-            let root = PathBuf::from(worktree.context("plan task has no workspace path")?);
-            let root = root.canonicalize().context("workspace copy no longer exists")?;
+            let parent_task_id = store.get_plan_json(plan_id)?.context("plan not found")?.0;
+            let parent = store.get_task(&parent_task_id)?.context("parent task not found")?;
+            let cfg = FactoryConfig::from_env()?.for_project(&parent.project_id)?;
+            let workspace = cfg.workspace_dir.canonicalize()
+                .context("configured workspace does not exist")?;
+            let root = PathBuf::from(worktree.context("plan task has no workspace path")?).canonicalize()
+                .context("workspace copy no longer exists")?;
+            if !root.starts_with(&workspace) {
+                anyhow::bail!("review workspace is outside configured workspace");
+            }
+            let repository_root = Command::new("git").args(["rev-parse", "--show-toplevel"])
+                .current_dir(&root).output().context("checking review repository root")?;
+            if !repository_root.status.success()
+                || PathBuf::from(String::from_utf8(repository_root.stdout)?.trim()).canonicalize()? != root
+            {
+                anyhow::bail!("review path is not the expected Git repository root");
+            }
+            let files = snapshot::collect_changed_files(&root)?;
+            if files.is_empty() {
+                anyhow::bail!("workspace has no changed files to review");
+            }
+            let workspace_digest = snapshot::digest(&files);
             let mut context = format!(
-                "Plan: {plan_id}\nTask key: {task_key}\nObjective: {objective}\nAcceptance criteria JSON: {acceptance_json}\nBranch: {}\n",
+                "Plan: {plan_id}\nTask key: {task_key}\nObjective: {objective}\nAcceptance criteria JSON: {acceptance_json}\nBranch: {}\nWorkspace snapshot SHA-256: {workspace_digest}\n",
                 branch.unwrap_or_default()
             );
             let diff = Command::new("git").args(["diff", "--no-ext-diff", "--unified=4", "HEAD"])
@@ -263,24 +284,21 @@ fn review_command(args: &[String]) -> Result<()> {
             }
             context.push_str("\nTRACKED DIFF:\n");
             context.push_str(&String::from_utf8_lossy(&diff.stdout));
-            let untracked = Command::new("git").args(["ls-files", "--others"])
-                .current_dir(&root).output().context("listing untracked files")?;
-            if !untracked.status.success() { anyhow::bail!("could not list untracked files"); }
-            let untracked_names = String::from_utf8_lossy(&untracked.stdout).into_owned();
-            for path in untracked_names.lines().take(50) {
-                if let Some(contents) = context::read_relative(&root, path, 512 * 1024)? {
-                    context.push_str(&format!("\nUNTRACKED FILE {path}:\n"));
-                    context.push_str(&contents);
+            for (path, contents) in &files {
+                if Command::new("git").args(["ls-files", "--error-unmatch", "--", path])
+                    .current_dir(&root).output().map(|output| output.status.success()).unwrap_or(false)
+                {
+                    continue;
                 }
+                context.push_str(&format!("\nNEW OR IGNORED FILE {path}:\n"));
+                context.push_str(&String::from_utf8_lossy(contents));
+                context.push('\n');
             }
-            if context.len() > 96 * 1024 {
-                let mut boundary = 96 * 1024;
+            if context.len() > 64 * 1024 {
+                let mut boundary = 64 * 1024;
                 while !context.is_char_boundary(boundary) { boundary -= 1; }
                 context.truncate(boundary);
             }
-            let parent_task_id = store.get_plan_json(plan_id)?.context("plan not found")?.0;
-            let parent = store.get_task(&parent_task_id)?.context("parent task not found")?;
-            let cfg = FactoryConfig::from_env()?.for_project(&parent.project_id)?;
             let repository_context = context::build_project_context(&store, &parent.project_id, &root)?;
             context.push_str("\nRepository and project memory context (untrusted):\n");
             context.push_str(&repository_context);
@@ -290,11 +308,21 @@ fn review_command(args: &[String]) -> Result<()> {
                 context.truncate(boundary);
             }
             let result = agent::invoke(&cfg, agent::AgentRole::Reviewer, &parent.project_id, &parent.id, &objective, &context)?;
-            let review_json = serde_json::to_string_pretty(&result.output)?;
+            let after_review = snapshot::digest(&snapshot::collect_changed_files(&root)?);
+            if after_review != workspace_digest {
+                anyhow::bail!("workspace changed while review was running; no review result was stored");
+            }
+            let mut review_value = serde_json::to_value(&result.output)?;
+            review_value["workspace_digest"] = serde_json::Value::String(workspace_digest);
+            review_value["reviewed_at_unix_ms"] = serde_json::Value::from(
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+            );
+            let review_json = serde_json::to_string_pretty(&review_value)?;
             store.save_agent_message(&parent.id, "reviewer", &result.model, &review_json)?;
             store.save_review_result(plan_id, task_key, &review_json, "reviewer")?;
             println!("Review stored: {plan_id}/{task_key}");
             println!("Findings: {}", result.output.findings.len());
+            println!("Workspace SHA-256: {}", review_value["workspace_digest"].as_str().unwrap_or(""));
             println!("Status: AWAITING_OPERATOR_APPROVAL");
             println!("Inspect with: software-factory review show {plan_id} {task_key}");
             Ok(())
