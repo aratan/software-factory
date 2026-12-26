@@ -103,7 +103,7 @@ mod tests {
     fn parses_timeout_and_attempt_limits() {
         let dir = tempfile::tempdir().unwrap();
         let ticket = dir.path().join("change.md");
-        fs::write(&ticket, "target: README.md\ntimeout: 90\nattempts: 2\nverify: cargo test\nUpdate docs.").unwrap();
+        fs::write(&ticket, "project: my-app\ntarget: README.md\ntimeout: 90\nattempts: 2\nverify: cargo test\nUpdate docs.").unwrap();
         let task = parse_ticket(&ticket).unwrap();
         assert_eq!(task.project_id, "my-app");
         assert_eq!(task.timeout_secs, 90);
