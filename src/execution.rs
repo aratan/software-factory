@@ -111,6 +111,9 @@ fn prepare_node(
     if !checkout.status.success() {
         bail!("git checkout failed: {}", String::from_utf8_lossy(&checkout.stderr));
     }
+    store.set_plan_task_workspace(
+        plan_id, task_key, root.to_str().context("workspace path is not UTF-8")?, &branch,
+    )?;
 
     let inherited = integrate_reviewed_ancestors(store, cfg, plan_id, task_key, &root)?;
     let repository_context = context::build_project_context(store, &parent.project_id, &root)?;
