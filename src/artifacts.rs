@@ -2,7 +2,7 @@ use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, fs, path::{Component, Path, PathBuf}, process::Command};
 
-use crate::{config::FactoryConfig, storage::Store};
+use crate::{config::FactoryConfig, snapshot, storage::Store};
 
 pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<PathBuf> {
     let (task_id, plan_json, plan_status) = store.get_plan_json(plan_id)?
@@ -145,38 +145,20 @@ fn assemble_delivery(
         let source_root = PathBuf::from(&worktree).canonicalize()
             .with_context(|| format!("reviewed workspace missing for {task_key}"))?;
         if !source_root.starts_with(&workspace) { bail!("reviewed task workspace is outside workspace"); }
-        let task_base = git_rev(&source_root, &["rev-parse", "HEAD"])?;
+        let task_base = git_rev(&source_root, &["merge-base", "HEAD", &source_head])?;
         if task_base != source_head {
-            bail!("source branch changed during plan execution; task {task_key} was based on {task_base}, current base is {source_head}");
+            bail!("source branch changed during plan execution; task {task_key} does not share the current base {source_head}");
         }
-        let tracked = Command::new("git").args(["diff", "--name-only", "HEAD"]).current_dir(&source_root).output()?;
-        let untracked = Command::new("git").args(["ls-files", "--others"]).current_dir(&source_root).output()?;
-        if !tracked.status.success() || !untracked.status.success() {
-            bail!("could not inventory reviewed task output: {task_key}");
+        let changes = snapshot::collect_changed_files(&source_root)?;
+        let review_json = store.plan_task_review(plan_id, &task_key)?
+            .context("reviewed node has no persisted review record")?;
+        let review: serde_json::Value = serde_json::from_str(&review_json)?;
+        let expected = review.get("workspace_digest").and_then(serde_json::Value::as_str)
+            .context("review record has no workspace digest; review the node again")?;
+        if snapshot::digest(&changes) != expected {
+            bail!("reviewed workspace changed after operator approval: {task_key}");
         }
-        let tracked_names = String::from_utf8_lossy(&tracked.stdout).into_owned();
-        let untracked_names = String::from_utf8_lossy(&untracked.stdout).into_owned();
-        let paths = tracked_names.lines().chain(untracked_names.lines())
-            .map(str::to_string).collect::<std::collections::BTreeSet<_>>();
-        for relative in paths {
-            let path = Path::new(&relative);
-            if path.components().any(|part| !matches!(part, Component::Normal(_))) {
-                bail!("unsafe path in reviewed task output: {relative}");
-            }
-            if relative == ".git" || relative.starts_with(".git/") { bail!("Git metadata is not a valid delivery output path"); }
-            let mut cursor = source_root.clone();
-            for component in path.components() {
-                let Component::Normal(part) = component else { bail!("invalid path component"); };
-                cursor.push(part);
-                if let Ok(meta) = fs::symlink_metadata(&cursor) {
-                    if meta.file_type().is_symlink() { bail!("symlink in reviewed output: {relative}"); }
-                }
-            }
-            let meta = fs::symlink_metadata(&cursor)?;
-            if !meta.is_file() || meta.len() > 4 * 1024 * 1024 {
-                bail!("unsafe or oversized reviewed output: {relative}");
-            }
-            let bytes = fs::read(&cursor)?;
+        for (relative, bytes) in changes {
             if let Some((previous, origin)) = merged.get(&relative) {
                 if previous != &bytes {
                     if ancestors.contains(origin) {
@@ -208,8 +190,13 @@ fn assemble_delivery(
     if !status.status.success() || status.stdout.is_empty() {
         bail!("delivery workspace has no staged changes after adding reviewed outputs");
     }
+    let author_name = git_rev(&source, &["config", "user.name"])?;
+    let author_email = git_rev(&source, &["config", "user.email"])?;
+    if author_name.trim().is_empty() || author_email.trim().is_empty() {
+        bail!("configure git user.name and user.email before creating a publishable delivery commit");
+    }
     let commit = Command::new("git")
-        .args(["-c","core.hooksPath=/dev/null","-c","user.name=Software Factory","-c","user.email=software-factory@localhost","commit","-m",&format!("Software Factory delivery {plan_id}")])
+        .args(["-c","core.hooksPath=/dev/null","-c","user.name",&author_name,"-c","user.email",&author_email,"commit","-m",&format!("Software Factory delivery {plan_id}")])
         .current_dir(&root).output()?;
     if !commit.status.success() {
         bail!("delivery commit failed: {}", String::from_utf8_lossy(&commit.stderr));
