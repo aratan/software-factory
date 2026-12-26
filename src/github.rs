@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
-use std::{path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command};
+use sha2::{Digest, Sha256};
 
 use crate::{config::FactoryConfig, domain::TaskStatus, storage::Store};
 
@@ -25,7 +26,7 @@ pub fn status(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<()> {
 pub fn push(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<()> {
     let (task, _project_cfg, delivery) = approved_delivery(store, cfg, plan_id)?;
     let remote_url = git_output(&delivery, &["remote", "get-url", "origin"])?;
-    if !remote_url.contains("github.com") {
+    if !is_github_remote(&remote_url) {
         bail!("origin is not a GitHub remote: {remote_url}");
     }
     let branch = format!("factory/delivery/{plan_id}");
@@ -45,16 +46,20 @@ pub fn create_pull_request(store: &Store, cfg: &FactoryConfig, plan_id: &str, ti
     let (task, project_cfg, delivery) = approved_delivery(store, cfg, plan_id)?;
     let branch = format!("factory/delivery/{plan_id}");
     let remote_url = git_output(&delivery, &["remote", "get-url", "origin"])?;
-    if !remote_url.contains("github.com") { bail!("origin is not a GitHub remote: {remote_url}"); }
+    if !is_github_remote(&remote_url) { bail!("origin is not a GitHub remote: {remote_url}"); }
     let pushed = Command::new("git")
         .args(["ls-remote", "--exit-code", "--heads", "origin", &format!("refs/heads/{branch}")])
         .current_dir(&delivery).output()?;
     if !pushed.status.success() {
         bail!("delivery branch is not visible on origin; run 'github push {plan_id}' first");
     }
-    let (report, _) = store.get_artifact(&task.id, "DELIVERY_REPORT")?
+    let (report, report_digest) = store.get_artifact(&task.id, "DELIVERY_REPORT")?
         .context("delivery report is missing")?;
     let report_path = PathBuf::from(report).canonicalize()?;
+    let expected_digest = report_digest.context("delivery report digest is missing")?;
+    let report_bytes = fs::read(&report_path)?;
+    let actual_digest = format!("{:x}", Sha256::digest(&report_bytes));
+    if actual_digest != expected_digest { bail!("delivery report changed after approval"); }
     let output = Command::new("gh")
         .args(["pr","create","--head",&branch,"--base",&project_cfg.default_branch,
             "--title",title.trim(),"--body-file"])
@@ -79,12 +84,29 @@ fn approved_delivery(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Resul
         bail!("GitHub operations require explicit final delivery approval (task status: {})", task.status.as_str());
     }
     let project_cfg = cfg.for_project(&task.project_id)?;
-    let (path, _) = store.get_artifact(&task.id, "DELIVERY_COMMIT")?
+    let (path, recorded_commit) = store.get_artifact(&task.id, "DELIVERY_COMMIT")?
         .context("integrated delivery workspace is missing")?;
     let delivery = PathBuf::from(path).canonicalize()?;
     let workspace = cfg.workspace_dir.canonicalize()?;
     if !delivery.starts_with(&workspace) { bail!("delivery workspace is outside configured workspace"); }
+    let recorded_commit = recorded_commit.context("delivery commit digest is missing")?;
+    let current_commit = git_output(&delivery, &["rev-parse", "HEAD"])?;
+    if current_commit != recorded_commit {
+        bail!("delivery workspace HEAD changed after approval; refusing GitHub action");
+    }
+    let current_branch = git_output(&delivery, &["branch", "--show-current"])?;
+    if current_branch != format!("factory/delivery/{plan_id}") {
+        bail!("delivery workspace is not on the expected delivery branch");
+    }
     Ok((task, project_cfg, delivery))
+}
+
+
+fn is_github_remote(remote: &str) -> bool {
+    remote.starts_with("git@github.com:")
+        || remote.starts_with("ssh://git@github.com/")
+        || remote.starts_with("https://github.com/")
+        || remote.starts_with("http://github.com/")
 }
 
 fn git_output(dir: &std::path::Path, args: &[&str]) -> Result<String> {
