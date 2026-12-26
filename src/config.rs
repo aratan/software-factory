@@ -30,9 +30,11 @@ impl FactoryConfig {
         let home = env::var_os("FACTORY_HOME").map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(".factory"));
         let repo_dir = env::var_os("TARGET_REPO").map(PathBuf::from).unwrap_or_default();
+        let endpoint = env::var("POLYSTRATA_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:8081/v1/chat/completions".into());
+        validate_local_endpoint(&endpoint)?;
         Ok(Self {
-            endpoint: env::var("POLYSTRATA_URL")
-                .unwrap_or_else(|_| "http://127.0.0.1:8081/v1/chat/completions".into()),
+            endpoint,
             api_key: env::var("POLYSTRATA_API_KEY").ok().filter(|key| !key.is_empty()),
             model: env::var("POLYSTRATA_MODEL")
                 .unwrap_or_else(|_| "swift-qwen4-35b-a3b-iq2".into()),
@@ -78,4 +80,25 @@ impl FactoryConfig {
         project.worktrees_dir = self.workspace_dir.join("projects").join(project_id).join("tasks");
         Ok(project)
     }
+}
+
+fn validate_local_endpoint(endpoint: &str) -> Result<()> {
+    let authority = endpoint.strip_prefix("http://")
+        .context("PolyStrata endpoint must use plain HTTP to a loopback host")?
+        .split('/').next().unwrap_or("");
+    if authority.contains('@') {
+        anyhow::bail!("PolyStrata endpoint must not embed credentials in its URL");
+    }
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    if !matches!(host, "127.0.0.1" | "localhost" | "[::1]") {
+        anyhow::bail!("PolyStrata endpoint must be loopback-only; refusing to send project context to {host}");
+    }
+    if !endpoint.ends_with("/v1/chat/completions") {
+        anyhow::bail!("PolyStrata endpoint must end in /v1/chat/completions");
+    }
+    Ok(())
 }
