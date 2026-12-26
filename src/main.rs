@@ -1,4 +1,5 @@
 mod agent;
+mod api;
 mod client;
 mod config;
 mod contracts;
@@ -40,6 +41,10 @@ fn main() -> Result<()> {
     }
     if args.first().map(String::as_str) == Some("memory") {
         return memory_command(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("serve") {
+        let address = args.get(1).map(String::as_str).unwrap_or("127.0.0.1:8787");
+        return api::serve(&database_path(), address);
     }
 
     let cfg = FactoryConfig::from_env()?;
