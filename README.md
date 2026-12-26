@@ -29,6 +29,16 @@ export POLYSTRATA_MODEL="swift-qwen4-35b-a3b-iq2"
 # export SF_API_TOKEN="..."
 ~~~
 
+## Build and install
+
+~~~bash
+cargo build --release
+install -Dm755 target/release/software-factory "$HOME/.local/bin/software-factory"
+software-factory --help
+~~~
+
+Ensure "$HOME/.local/bin" is in PATH. The CLI currently prints its command list when invoked without arguments.
+
 The model value is the identifier sent in the request. It does not prove which checkpoint or LoRA adapters PolyStrata has actually loaded. Use software-factory polystrata status to inspect the server's /v1/models response; verify active adapters in PolyStrata itself.
 
 ## First-time setup
