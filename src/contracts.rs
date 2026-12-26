@@ -3,6 +3,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 pub struct TaskSpec {
     pub id: String,
+    pub project_id: String,
     pub target_file: String,
     pub objective: String,
     pub verify_cmd: Vec<String>,
