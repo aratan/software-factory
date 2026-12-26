@@ -42,6 +42,16 @@ pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str
     report.push_str("# Software Factory delivery report\n\n");
     report.push_str(&format!("- Plan: {plan_id}\n- Parent task: {task_id}\n- Project: {}\n- Generated: {}\n- Integrated workspace: {}\n- Delivery branch: {}\n- Local commit: {}\n\n",
         task.project_id, now_iso(), delivery_root.display(), delivery_branch, delivery_commit));
+    let changed_files = git_output(&delivery_root, &["show", "--pretty=format:", "--name-only", "HEAD"])?;
+    let diff_stat = git_output(&delivery_root, &["show", "--stat", "--oneline", "HEAD"])?;
+    report.push_str("## Integrated change\n\n");
+    report.push_str("Changed files:\n\n");
+    for file in changed_files.lines().filter(|line| !line.trim().is_empty()) {
+        report.push_str(&format!("- {file}\n"));
+    }
+    report.push_str("\nDiff summary:\n\n");
+    report.push_str(&diff_stat);
+    report.push_str("\n\n");
     report.push_str("## Plan summary\n\n");
     report.push_str(&format!("{}\n\n", serde_json::from_str::<serde_json::Value>(&plan_json)
         .map(|v| v.get("summary").and_then(|x| x.as_str()).unwrap_or("No summary supplied").to_string())
@@ -232,6 +242,15 @@ fn sanitize_remote(remote: &str) -> String {
         }
     }
     remote.to_string()
+}
+
+
+fn git_output(dir: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git").args(args).current_dir(dir).output()?;
+    if !output.status.success() {
+        bail!("git {:?} failed: {}", args, String::from_utf8_lossy(&output.stderr));
+    }
+    Ok(String::from_utf8(output.stdout)?.trim().to_string())
 }
 
 fn git_rev(dir: &Path, args: &[&str]) -> Result<String> {
