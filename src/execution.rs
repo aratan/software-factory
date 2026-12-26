@@ -68,7 +68,11 @@ fn prepare_node(
             fs::create_dir_all(&cfg.workspace_dir)?;
             cfg.workspace_dir.canonicalize()
         })?;
-    let project_root = workspace.join("projects").join(&parent.project_id);
+    let projects_root = workspace.join("projects");
+    fs::create_dir_all(&projects_root)?;
+    let projects_root = projects_root.canonicalize()?;
+    if !projects_root.starts_with(&workspace) { bail!("projects directory resolves outside workspace"); }
+    let project_root = projects_root.join(&parent.project_id);
     fs::create_dir_all(&project_root)?;
     let project_root = project_root.canonicalize()?;
     if !project_root.starts_with(&workspace) {
@@ -79,8 +83,11 @@ fn prepare_node(
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect::<String>();
     let branch = format!("factory/{}/{}", parent.id, safe_key);
-    let workspace_copy = project_root.join("tasks").join(format!("{}-{}-{}", parent.id, safe_key, &run_id[..8]));
-    fs::create_dir_all(workspace_copy.parent().context("workspace task directory missing")?)?;
+    let task_parent = project_root.join("tasks");
+    fs::create_dir_all(&task_parent)?;
+    let task_parent = task_parent.canonicalize()?;
+    if !task_parent.starts_with(&workspace) { bail!("task directory resolves outside workspace"); }
+    let workspace_copy = task_parent.join(format!("{}-{}-{}", parent.id, safe_key, &run_id[..8]));
     if workspace_copy.exists() {
         bail!("execution directory already exists; refusing to reuse or reset it: {}", workspace_copy.display());
     }
