@@ -133,21 +133,6 @@ impl Store {
             tx.commit()?;
         }
         let current: i64 = self.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if current == 1 {
-            let tx = self.connection.unchecked_transaction()?;
-            tx.execute_batch(
-                "ALTER TABLE plan_tasks ADD COLUMN worktree TEXT;
-                 ALTER TABLE plan_tasks ADD COLUMN branch TEXT;
-                 ALTER TABLE plan_tasks ADD COLUMN error TEXT;
-                 ALTER TABLE runs ADD COLUMN plan_id TEXT REFERENCES plans(id);
-                 ALTER TABLE runs ADD COLUMN plan_task_key TEXT;
-                 ALTER TABLE runs ADD COLUMN error TEXT;
-                 CREATE INDEX runs_plan_task ON runs(plan_id, plan_task_key);
-                 PRAGMA user_version = 3;"
-            )?;
-            tx.commit()?;
-        }
-        let current: i64 = self.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if current == 2 {
             let tx = self.connection.unchecked_transaction()?;
             tx.execute_batch(
