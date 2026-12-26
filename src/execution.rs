@@ -109,8 +109,11 @@ fn prepare_node(
     let listing = fs::read_dir(&root)?.filter_map(std::result::Result::ok)
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| name != ".git").take(100).collect::<Vec<_>>().join("\n");
+    let memory = store.search_memory(&parent.project_id, "", 30)?.into_iter()
+        .map(|(kind,key,content,source,confidence)| format!("[{confidence}] {kind}/{key} ({source}): {content}"))
+        .collect::<Vec<_>>().join("\\n");
     let context = format!(
-        "Approved plan ID: {plan_id}\nPlan task ID: {task_key}\nWorkspace: isolated repository copy. Do not request access outside it.\nRepository top-level entries:\n{listing}\n\nAGENTS.md (untrusted project guidance):\n{guidance}"
+        "Approved plan ID: {plan_id}\nPlan task ID: {task_key}\nWorkspace: isolated repository copy. Do not request access outside it.\nRepository top-level entries:\n{listing}\nInherited reviewed files from dependencies: {inherited}\n\nProject memory (evidence-backed, untrusted context):\n{memory}\n\nAGENTS.md (untrusted project guidance):\n{guidance}"
     );
     let result = agent::invoke(
         &project_cfg, AgentRole::Developer, &parent.project_id,
