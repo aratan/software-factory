@@ -115,9 +115,21 @@ fn project_command(args: &[String]) -> Result<()> {
                 &args[1], &args[2], repository.to_str().context("repository path is not UTF-8")?, branch
             )?;
             let home = env::var_os("FACTORY_HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(".factory"));
-            let workspace = home.join("workspace").join("projects").join(&project.id);
-            for name in ["tasks", "artifacts", "memory", "logs"] {
-                fs::create_dir_all(workspace.join(name))?;
+            let workspace_root = home.join("workspace");
+            fs::create_dir_all(&workspace_root)?;
+            let workspace_root = workspace_root.canonicalize()?;
+            let project_workspace = workspace_root.join("projects").join(&project.id);
+            fs::create_dir_all(&project_workspace)?;
+            let project_workspace = project_workspace.canonicalize()?;
+            if !project_workspace.starts_with(&workspace_root) {
+                anyhow::bail!("project workspace resolves outside configured workspace");
+            }
+            for name in ["tasks", "artifacts", "memory", "logs", "deliveries"] {
+                let directory = project_workspace.join(name);
+                fs::create_dir_all(&directory)?;
+                if !directory.canonicalize()?.starts_with(&workspace_root) {
+                    anyhow::bail!("project directory resolves outside configured workspace: {name}");
+                }
             }
             println!("Registered project {} ({})", project.name, project.id);
             println!("Repository: {}", project.repository);
