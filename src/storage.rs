@@ -122,6 +122,28 @@ impl Store {
         Ok(Project { id: id.into(), name: name.trim().into(), repository: repository.into(), default_branch: branch.into(), created_at: now })
     }
 
+    pub fn get_project(&self, project_id: &str) -> Result<Option<Project>> {
+        self.connection.query_row(
+            "SELECT id,name,repository,default_branch,created_at FROM projects WHERE id=?1",
+            [project_id],
+            |row| Ok(Project {
+                id: row.get(0)?, name: row.get(1)?, repository: row.get(2)?,
+                default_branch: row.get(3)?, created_at: row.get(4)?,
+            }),
+        ).optional().map_err(Into::into)
+    }
+
+    pub fn list_projects(&self) -> Result<Vec<Project>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id,name,repository,default_branch,created_at FROM projects ORDER BY id"
+        )?;
+        let rows = statement.query_map([], |row| Ok(Project {
+            id: row.get(0)?, name: row.get(1)?, repository: row.get(2)?,
+            default_branch: row.get(3)?, created_at: row.get(4)?,
+        }))?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn create_task(&self, project_id: &str, title: &str, objective: &str) -> Result<Task> {
         if title.trim().is_empty() || objective.trim().is_empty() {
             bail!("task title and objective are required");
