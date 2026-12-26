@@ -660,7 +660,7 @@ impl Store {
             bail!("only BLOCKED, FAILED or REJECTED nodes can be retried (current: {status})");
         }
         tx.execute(
-            "UPDATE plan_tasks SET status='PENDING', error=NULL, review_json=NULL, worktree=NULL, branch=NULL
+            "UPDATE plan_tasks SET status='PENDING', error=NULL, worktree=NULL, branch=NULL
              WHERE plan_id=?1 AND task_key=?2",
             params![plan_id, task_key],
         )?;
