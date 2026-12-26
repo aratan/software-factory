@@ -14,10 +14,6 @@ pub struct FactoryConfig {
     pub default_branch: String,
     pub projects_dir: PathBuf,
     pub workspace_dir: PathBuf,
-    pub worktrees_dir: PathBuf,
-    pub queue_dir: PathBuf,
-    pub done_dir: PathBuf,
-    pub failed_dir: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -44,10 +40,6 @@ impl FactoryConfig {
             default_branch: env::var("DEFAULT_BRANCH").unwrap_or_else(|_| "main".into()),
             projects_dir: home.join("projects"),
             workspace_dir: home.join("workspace"),
-            worktrees_dir: home.join("workspace").join("projects"),
-            queue_dir: home.join("queue"),
-            done_dir: home.join("done"),
-            failed_dir: home.join("failed"),
         })
     }
 
@@ -77,7 +69,6 @@ impl FactoryConfig {
         if !project.repo_dir.is_dir() {
             anyhow::bail!("project repository does not exist: {}", project.repo_dir.display());
         }
-        project.worktrees_dir = self.workspace_dir.join("projects").join(project_id).join("tasks");
         Ok(project)
     }
 }
