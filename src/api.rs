@@ -152,7 +152,7 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &str) 
         413 => "Payload Too Large", 414 => "URI Too Long", 431 => "Request Header Fields Too Large",
         _ => "Error",
     };
-    write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{}",
+    write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\nConnection: close\r\n\r\n{}",
         body.as_bytes().len(), body)?;
     stream.flush()?;
     Ok(())
@@ -181,7 +181,7 @@ button.secondary{background:#344452;color:#eef3f7}pre{white-space:pre-wrap;overf
 <script>
 async function api(path,method='GET'){const headers={};if(method==='POST')headers.Authorization='Bearer '+document.getElementById('token').value;const r=await fetch(path,{method,headers});const t=await r.text();if(!r.ok)throw Error(t||r.statusText);return t?JSON.parse(t):{}}
 function el(tag,txt){const n=document.createElement(tag);n.textContent=txt;return n}
-function action(container,label,path){const b=el('button',label);b.onclick=async()=>{try{await api(path,'POST');document.getElementById('message').textContent='Decision saved.';await load()}catch(e){document.getElementById('message').textContent=e.message}};container.append(b)}
+function action(container,label,path){const b=el('button',label);b.onclick=async()=>{try{const result=await api(path,'POST');document.getElementById('message').textContent=result.report_path?'Report prepared: '+result.report_path:'Decision saved.';await load()}catch(e){document.getElementById('message').textContent=e.message}};container.append(b)}
 async function load(){try{
 const [projects,tasks,pending]=await Promise.all([api('/api/projects'),api('/api/tasks'),api('/api/pending')]);
 const p=document.getElementById('projects');p.replaceChildren();projects.forEach(x=>{const d=el('div','');d.className='item';d.append(el('strong',x.name+' ('+x.id+')'),el('div',x.repository));p.append(d)});if(!projects.length)p.textContent='No projects registered.';
