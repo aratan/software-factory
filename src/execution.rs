@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use std::{fs, path::{Component, Path, PathBuf}, process::Command};
+use std::{collections::HashMap, fs, path::{Component, Path, PathBuf}, process::Command};
 
 use crate::{
     agent::{self, AgentRole},
@@ -104,6 +104,7 @@ fn prepare_node(
         bail!("git checkout failed: {}", String::from_utf8_lossy(&checkout.stderr));
     }
 
+    let inherited = integrate_reviewed_ancestors(store, cfg, plan_id, task_key, &root)?;
     let guidance = fs::read_to_string(root.join("AGENTS.md")).unwrap_or_default();
     let listing = fs::read_dir(&root)?.filter_map(std::result::Result::ok)
         .filter_map(|entry| entry.file_name().into_string().ok())
@@ -132,6 +133,64 @@ fn prepare_node(
         fs::write(&path, &file.content).with_context(|| format!("writing {}", file.path))?;
     }
     Ok((branch, root))
+}
+
+
+/// Bring only reviewed ancestor changes into the dependent task's fresh clone.
+/// Conflicting edits to the same path are rejected instead of silently overwritten.
+fn integrate_reviewed_ancestors(
+    store: &Store,
+    cfg: &FactoryConfig,
+    plan_id: &str,
+    task_key: &str,
+    destination: &Path,
+) -> Result<String> {
+    let workspace = cfg.workspace_dir.canonicalize()
+        .context("configured workspace must exist before dependency integration")?;
+    let ancestors = store.reviewed_ancestor_workspaces(plan_id, task_key)?;
+    let mut files: HashMap<String, Vec<u8>> = HashMap::new();
+    for (ancestor_key, ancestor_path) in ancestors {
+        let source_root = PathBuf::from(&ancestor_path).canonicalize()
+            .with_context(|| format!("reviewed dependency workspace missing: {ancestor_key}"))?;
+        if !source_root.starts_with(&workspace) {
+            bail!("dependency workspace is outside configured workspace: {ancestor_key}");
+        }
+        let tracked = Command::new("git").args(["diff", "--name-only", "HEAD"])
+            .current_dir(&source_root).output()?;
+        if !tracked.status.success() { bail!("could not inspect dependency diff: {ancestor_key}"); }
+        let untracked = Command::new("git").args(["ls-files", "--others", "--exclude-standard"])
+            .current_dir(&source_root).output()?;
+        if !untracked.status.success() { bail!("could not inspect dependency untracked files: {ancestor_key}"); }
+        let paths = String::from_utf8_lossy(&tracked.stdout).lines()
+            .chain(String::from_utf8_lossy(&untracked.stdout).lines())
+            .map(str::to_string).collect::<std::collections::BTreeSet<_>>();
+        for relative in paths {
+            validate_relative_path(&relative)?;
+            let source = safe_path(&source_root, &relative)?;
+            let metadata = fs::symlink_metadata(&source)?;
+            if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
+                bail!("unsafe or oversized dependency output: {ancestor_key}:{relative}");
+            }
+            let bytes = fs::read(&source)?;
+            if let Some(previous) = files.get(&relative) {
+                if previous != &bytes {
+                    bail!("dependency conflict: multiple reviewed ancestors changed {relative}");
+                }
+            } else {
+                files.insert(relative, bytes);
+            }
+        }
+    }
+    let mut names = Vec::new();
+    for (relative, bytes) in files {
+        let target = safe_path(destination, &relative)?;
+        if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
+        let target = safe_path(destination, &relative)?;
+        fs::write(target, bytes)?;
+        names.push(relative);
+    }
+    names.sort();
+    Ok(names.join(", "))
 }
 
 fn safe_path(root: &Path, relative: &str) -> Result<PathBuf> {
