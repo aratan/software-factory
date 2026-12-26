@@ -1,16 +1,29 @@
 mod client;
 mod config;
 mod contracts;
+mod domain;
 mod patch;
 mod runner;
+mod storage;
 
 use anyhow::{Context, Result};
 use config::FactoryConfig;
 use contracts::TaskSpec;
 use runner::execute_task;
-use std::{fs, path::Path};
+use std::{env, fs, path::{Path, PathBuf}};
 
 fn main() -> Result<()> {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.first().map(String::as_str) == Some("db") {
+        return database_command(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("project") {
+        return project_command(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("task") {
+        return task_command(&args[1..]);
+    }
+
     let cfg = FactoryConfig::from_env()?;
     for dir in [&cfg.queue_dir, &cfg.done_dir, &cfg.failed_dir, &cfg.worktrees_dir] {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
@@ -54,6 +67,70 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn database_path() -> PathBuf {
+    let home = env::var_os("FACTORY_HOME").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(".factory"));
+    home.join("software-factory.sqlite3")
+}
+
+fn open_store() -> Result<storage::Store> {
+    storage::Store::open(&database_path())
+}
+
+fn database_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("init") => {
+            let _store = open_store()?;
+            println!("Database initialized: {}", database_path().display());
+            Ok(())
+        }
+        Some("status") => {
+            let store = open_store()?;
+            println!("Database: {}", database_path().display());
+            println!("Tasks: {}", store.task_count()?);
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory db <init|status>"),
+    }
+}
+
+fn project_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("register") if args.len() >= 4 => {
+            let store = open_store()?;
+            let project = store.register_project(&args[1], &args[2], &args[3], args.get(4).map(String::as_str).unwrap_or("main"))?;
+            println!("Registered project {} ({}) at {}", project.name, project.id, project.repository);
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory project register <id> <name> <repository> [default-branch]"),
+    }
+}
+
+fn task_command(args: &[String]) -> Result<()> {
+    match args.first().map(String::as_str) {
+        Some("create") if args.len() >= 4 => {
+            let store = open_store()?;
+            let task = store.create_task(&args[1], &args[2], &args[3..].join(" "))?;
+            println!("Created task {} [{}] in project {}", task.id, task.status.as_str(), task.project_id);
+            Ok(())
+        }
+        Some("show") if args.len() == 2 => {
+            let store = open_store()?;
+            match store.get_task(&args[1])? {
+                Some(task) => {
+                    println!("{} — {}", task.id, task.title);
+                    println!("Project: {}", task.project_id);
+                    println!("Status: {}", task.status.as_str());
+                    println!("Objective: {}", task.objective);
+                }
+                None => anyhow::bail!("task not found: {}", args[1]),
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!("usage: software-factory task <create <project-id> <title> <objective...>|show <task-id>>"),
+    }
 }
 
 fn move_ticket(ticket: &Path, destination: &Path) -> Result<()> {
