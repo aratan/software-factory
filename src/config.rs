@@ -11,6 +11,7 @@ pub struct FactoryConfig {
     pub temperature: f32,
     pub max_tokens: u32,
     pub repo_dir: PathBuf,
+    pub default_branch: String,
     pub projects_dir: PathBuf,
     pub workspace_dir: PathBuf,
     pub worktrees_dir: PathBuf,
@@ -38,6 +39,7 @@ impl FactoryConfig {
             temperature: 0.15,
             max_tokens: 4096,
             repo_dir,
+            default_branch: env::var("DEFAULT_BRANCH").unwrap_or_else(|_| "main".into()),
             projects_dir: home.join("projects"),
             workspace_dir: home.join("workspace"),
             worktrees_dir: home.join("workspace").join("projects"),
@@ -50,14 +52,6 @@ impl FactoryConfig {
     /// Resolve registered projects from SQLite. Legacy TOML manifests remain a
     /// read-only migration path until existing installations have been imported.
     pub fn for_project(&self, project_id: &str) -> Result<Self> {
-        if project_id == "default" {
-            if !self.repo_dir.is_dir() {
-                anyhow::bail!("TARGET_REPO must point to the default Git repository");
-            }
-            let mut project = self.clone();
-            project.worktrees_dir = self.workspace_dir.join("projects").join("default");
-            return Ok(project);
-        }
         if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             anyhow::bail!("invalid project id");
         }
@@ -67,6 +61,9 @@ impl FactoryConfig {
         let mut project = self.clone();
         if let Some(record) = store.get_project(project_id)? {
             project.repo_dir = PathBuf::from(record.repository);
+            project.default_branch = record.default_branch;
+        } else if project_id == "default" && self.repo_dir.is_dir() {
+            // Environment-based fallback for an unregistered default project.
         } else {
             let manifest_path = self.projects_dir.join(format!("{project_id}.toml"));
             let source = fs::read_to_string(&manifest_path)
@@ -74,6 +71,9 @@ impl FactoryConfig {
             let manifest: ProjectManifest = toml::from_str(&source)
                 .with_context(|| format!("parsing legacy project manifest {}", manifest_path.display()))?;
             project.repo_dir = manifest.repository;
+        }
+        if !project.repo_dir.is_dir() {
+            anyhow::bail!("project repository does not exist: {}", project.repo_dir.display());
         }
         project.worktrees_dir = self.workspace_dir.join("projects").join(project_id).join("tasks");
         Ok(project)
