@@ -534,28 +534,34 @@ impl Store {
         Ok(())
     }
 
-    pub fn recover_interrupted_runs(&self) -> Result<usize> {
+    pub fn recover_interrupted_runs(&self, force: bool) -> Result<usize> {
         let tx = self.connection.unchecked_transaction()?;
         let now = now_ms();
+        let cutoff = if force { now } else { now.saturating_sub(10 * 60 * 1000) };
         let count = tx.execute(
             "UPDATE plan_tasks SET status='BLOCKED', error='Process stopped while task was RUNNING; inspect workspace before retry.'
-             WHERE status='RUNNING'",
-            [],
+             WHERE status='RUNNING' AND EXISTS (
+                SELECT 1 FROM runs r WHERE r.plan_id=plan_tasks.plan_id
+                AND r.plan_task_key=plan_tasks.task_key AND r.status='RUNNING' AND r.started_at<=?1
+             )",
+            [cutoff],
         )?;
         tx.execute(
             "UPDATE runs SET status='INTERRUPTED', finished_at=?1,
              error='Process stopped while task was RUNNING; workspace retained for inspection.'
-             WHERE status='RUNNING'",
-            [now],
+             WHERE status='RUNNING' AND started_at<=?2",
+            params![now, cutoff],
         )?;
-        tx.execute(
-            "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
-             SELECT t.project_id,t.id,'RUNS_RECOVERED','recovery',
-             json_object('interrupted_nodes',?1),?2
-             FROM tasks t WHERE EXISTS (SELECT 1 FROM plans p JOIN plan_tasks pt ON pt.plan_id=p.id
-             WHERE p.task_id=t.id AND pt.status='BLOCKED' AND pt.error LIKE 'Process stopped%')",
-            params![count as i64, now],
-        )?;
+        if count > 0 {
+            tx.execute(
+                "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
+                 SELECT t.project_id,t.id,'RUNS_RECOVERED','recovery',
+                 json_object('interrupted_nodes',?1),?2
+                 FROM tasks t WHERE EXISTS (SELECT 1 FROM plans p JOIN plan_tasks pt ON pt.plan_id=p.id
+                 WHERE p.task_id=t.id AND pt.status='BLOCKED' AND pt.error LIKE 'Process stopped%')",
+                params![count as i64, now],
+            )?;
+        }
         tx.commit()?;
         Ok(count)
     }
