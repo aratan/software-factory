@@ -24,7 +24,10 @@ pub fn prepare_delivery_report(store: &Store, cfg: &FactoryConfig, plan_id: &str
         assemble_delivery(store, &project_cfg, &task.project_id, plan_id)?;
     let workspace = cfg.workspace_dir.canonicalize()
         .context("workspace root does not exist")?;
-    let project_root = workspace.join("projects").join(&task.project_id);
+    let projects_root = workspace.join("projects").canonicalize()?;
+    if !projects_root.starts_with(&workspace) { bail!("projects directory resolves outside workspace"); }
+    let project_root = projects_root.join(&task.project_id).canonicalize()?;
+    if !project_root.starts_with(&workspace) { bail!("project directory resolves outside workspace"); }
     fs::create_dir_all(project_root.join("artifacts"))?;
     let artifact_dir = project_root.join("artifacts").canonicalize()?;
     if !artifact_dir.starts_with(&workspace) {
@@ -74,9 +77,18 @@ fn assemble_delivery(
 ) -> Result<(PathBuf, String, String)> {
     let workspace = cfg.workspace_dir.canonicalize()
         .context("workspace root does not exist")?;
-    let project_root = workspace.join("projects").join(project_id);
+    let projects_root = workspace.join("projects");
+    fs::create_dir_all(&projects_root)?;
+    let projects_root = projects_root.canonicalize()?;
+    if !projects_root.starts_with(&workspace) { bail!("projects directory resolves outside workspace"); }
+    let project_root = projects_root.join(project_id);
+    fs::create_dir_all(&project_root)?;
+    let project_root = project_root.canonicalize()?;
+    if !project_root.starts_with(&workspace) { bail!("project directory resolves outside workspace"); }
     let deliveries = project_root.join("deliveries");
     fs::create_dir_all(&deliveries)?;
+    let deliveries = deliveries.canonicalize()?;
+    if !deliveries.starts_with(&workspace) { bail!("deliveries directory resolves outside workspace"); }
     let destination = deliveries.join(plan_id);
     if destination.exists() {
         bail!("delivery workspace already exists; refusing to reuse it: {}", destination.display());
