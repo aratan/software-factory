@@ -145,8 +145,9 @@ Dashboard binds to loopback by default. Remote access requires explicit configur
 - [x] Canonical Git repository-root validation at project registration.
 - [x] Per-project workspace directories for worktrees, artifacts, memory and logs.
 - [x] Runner configuration resolves registered repositories from SQLite; legacy TOML manifests remain a read-only fallback.
-- [ ] PolyStrata role-based agent runtime and structured output contracts.
-- [ ] Planner, task graph and resumable scheduler.
+- [x] PolyStrata role-based agent runtime with eight role contracts and strict JSON output.
+- [x] CLI invocation of a role against a persisted task; outputs are stored in agent history and audit log.
+- [ ] Planner output persistence as approved dependency-aware plans and resumable scheduler.
 - [ ] Sandbox, review/approval workflow, API/dashboard and delivery tooling.
 
 These checkboxes record implementation presence only, not verified behavior. The full Stage 2 campaign remains pending.
