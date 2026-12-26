@@ -67,12 +67,15 @@ fn parse_ticket(path: &Path) -> Result<TaskSpec> {
     let content = fs::read_to_string(path)?;
     let id = path.file_stem().context("ticket has no stem")?.to_string_lossy().to_string();
     let mut target_file = None;
+    let mut project_id = "default".to_string();
     let mut verify_cmd = vec!["cargo".into(), "test".into()];
     let mut max_attempts = 3;
     let mut timeout_secs = 300;
     let mut objective = Vec::new();
     for line in content.lines() {
-        if let Some(value) = line.strip_prefix("target:") {
+        if let Some(value) = line.strip_prefix("project:") {
+            project_id = value.trim().to_string();
+        } else if let Some(value) = line.strip_prefix("target:") {
             target_file = Some(value.trim().to_string());
         } else if let Some(value) = line.strip_prefix("verify:") {
             verify_cmd = value.split_whitespace().map(str::to_string).collect();
@@ -90,7 +93,7 @@ fn parse_ticket(path: &Path) -> Result<TaskSpec> {
     if max_attempts == 0 || max_attempts > 3 { anyhow::bail!("attempts must be between 1 and 3"); }
     let objective = objective.join("\n").trim().to_string();
     if objective.is_empty() { anyhow::bail!("missing task objective"); }
-    Ok(TaskSpec { id, target_file, objective, verify_cmd, max_attempts, timeout_secs })
+    Ok(TaskSpec { id, project_id, target_file, objective, verify_cmd, max_attempts, timeout_secs })
 }
 
 #[cfg(test)]
@@ -102,6 +105,7 @@ mod tests {
         let ticket = dir.path().join("change.md");
         fs::write(&ticket, "target: README.md\ntimeout: 90\nattempts: 2\nverify: cargo test\nUpdate docs.").unwrap();
         let task = parse_ticket(&ticket).unwrap();
+        assert_eq!(task.project_id, "my-app");
         assert_eq!(task.timeout_secs, 90);
         assert_eq!(task.max_attempts, 2);
         assert_eq!(task.target_file, "README.md");
