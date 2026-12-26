@@ -510,9 +510,9 @@ impl Store {
 
     pub fn plan_task_review(&self, plan_id: &str, task_key: &str) -> Result<Option<String>> {
         self.connection.query_row(
-            "SELECT review_json FROM plan_tasks WHERE plan_id=?1 AND task_key=?2",
+            "SELECT COALESCE(review_json, '') FROM plan_tasks WHERE plan_id=?1 AND task_key=?2",
             params![plan_id, task_key], |row| row.get(0)
-        ).optional().map_err(Into::into)
+        ).optional().map(|value| value.filter(|text: &String| !text.is_empty())).map_err(Into::into)
     }
 
     pub fn save_memory(&self, project_id: &str, kind: &str, key: &str, content: &str, source_ref: &str, confidence: &str) -> Result<()> {
@@ -546,6 +546,31 @@ impl Store {
         let rows = statement.query_map(params![project_id, pattern, limit.min(100) as i64],
             |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
+    pub fn retry_plan_task(&self, plan_id: &str, task_key: &str, actor: &str) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let status: String = tx.query_row(
+            "SELECT status FROM plan_tasks WHERE plan_id=?1 AND task_key=?2",
+            params![plan_id, task_key], |row| row.get(0)
+        ).optional()?.context("plan task not found")?;
+        if !matches!(status.as_str(), "BLOCKED" | "FAILED" | "REJECTED") {
+            bail!("only BLOCKED, FAILED or REJECTED nodes can be retried (current: {status})");
+        }
+        tx.execute(
+            "UPDATE plan_tasks SET status='PENDING', error=NULL, review_json=NULL, worktree=NULL, branch=NULL
+             WHERE plan_id=?1 AND task_key=?2",
+            params![plan_id, task_key],
+        )?;
+        let task_id: String = tx.query_row("SELECT task_id FROM plans WHERE id=?1", [plan_id], |row| row.get(0))?;
+        let project_id: String = tx.query_row("SELECT project_id FROM tasks WHERE id=?1", [&task_id], |row| row.get(0))?;
+        tx.execute(
+            "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
+             VALUES(?1,?2,'PLAN_NODE_RETRIED',?3,?4,?5)",
+            params![project_id, task_id, actor, serde_json::json!({"plan_id":plan_id,"task_key":task_key,"previous_status":status}).to_string(), now_ms()],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn task_count(&self) -> Result<i64> {
