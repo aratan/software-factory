@@ -9,7 +9,7 @@ pub fn status(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Result<()> {
     let remote = Command::new("git").args(["remote", "get-url", "origin"])
         .current_dir(&delivery).output().context("reading delivery origin remote")?;
     if !remote.status.success() { bail!("delivery workspace has no origin remote"); }
-    let remote_url = String::from_utf8_lossy(&remote.stdout).trim().to_string();
+    let remote_url = sanitize_remote(String::from_utf8_lossy(&remote.stdout).trim());
     println!("Project: {}", task.project_id);
     if !is_github_remote(&remote_url) {
         bail!("delivery origin is not a GitHub remote: {remote_url}");
@@ -109,10 +109,28 @@ fn approved_delivery(store: &Store, cfg: &FactoryConfig, plan_id: &str) -> Resul
 
 
 fn is_github_remote(remote: &str) -> bool {
-    remote.starts_with("git@github.com:")
-        || remote.starts_with("ssh://git@github.com/")
-        || remote.starts_with("https://github.com/")
-        || remote.starts_with("http://github.com/")
+    let candidate = if let Some(rest) = remote.strip_prefix("https://").or_else(|| remote.strip_prefix("http://")) {
+        rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest)
+    } else if let Some(rest) = remote.strip_prefix("ssh://") {
+        rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest)
+    } else if let Some((_, host_path)) = remote.rsplit_once('@') {
+        host_path
+    } else {
+        return false;
+    };
+    candidate.split(['/', ':']).next() == Some("github.com")
+}
+
+fn sanitize_remote(remote: &str) -> String {
+    if let Some(rest) = remote.strip_prefix("https://") {
+        let without_userinfo = rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest);
+        return format!("https://{without_userinfo}");
+    }
+    if let Some(rest) = remote.strip_prefix("http://") {
+        let without_userinfo = rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest);
+        return format!("http://{without_userinfo}");
+    }
+    remote.to_string()
 }
 
 fn git_output(dir: &std::path::Path, args: &[&str]) -> Result<String> {
