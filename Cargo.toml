@@ -12,7 +12,6 @@ serde_json = "1"
 tempfile = "3"
 toml = "0.8"
 ureq = { version = "2", features = ["json"] }
-wait-timeout = "0.2"
 
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4", "serde"] }
