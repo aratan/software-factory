@@ -49,7 +49,9 @@ impl FactoryConfig {
     /// Non-default projects require FACTORY_HOME/projects/<id>.toml.
     pub fn for_project(&self, project_id: &str) -> Result<Self> {
         if project_id == "default" {
-            return Ok(self.clone());
+            let mut project = self.clone();
+            project.worktrees_dir = self.worktrees_dir.join("default");
+            return Ok(project);
         }
         if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             anyhow::bail!("project id may contain only ASCII letters, digits, '-' and '_'");
