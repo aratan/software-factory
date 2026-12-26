@@ -94,6 +94,12 @@ fn assemble_delivery(
         bail!("delivery workspace already exists; refusing to reuse it: {}", destination.display());
     }
     let source = cfg.repo_dir.canonicalize().context("registered source repository missing")?;
+    let source_status = Command::new("git").args(["status", "--porcelain"]).current_dir(&source).output()?;
+    if !source_status.status.success() { bail!("could not inspect source repository status"); }
+    if !source_status.stdout.is_empty() {
+        bail!("source repository has uncommitted changes; commit or stash them before assembling delivery");
+    }
+    let source_head = git_rev(&source, &["rev-parse", &cfg.default_branch])?;
     let source_text = source.to_str().context("source repository path is not UTF-8")?;
     let source_remote = Command::new("git").args(["remote", "get-url", "origin"])
         .current_dir(&source).output().ok()
@@ -101,7 +107,7 @@ fn assemble_delivery(
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
         .filter(|remote| !remote.is_empty());
     let destination_text = destination.to_str().context("delivery path is not UTF-8")?;
-    let clone = Command::new("git").args(["clone", "--no-hardlinks", "--local", "--branch", &cfg.default_branch, "--", source_text, destination_text]).output()?;
+    let clone = Command::new("git").args(["-c", "core.hooksPath=/dev/null", "clone", "--no-hardlinks", "--local", "--branch", &cfg.default_branch, "--", source_text, destination_text]).output()?;
     if !clone.status.success() {
         bail!("delivery clone failed: {}", String::from_utf8_lossy(&clone.stderr));
     }
@@ -129,6 +135,10 @@ fn assemble_delivery(
         let source_root = PathBuf::from(&worktree).canonicalize()
             .with_context(|| format!("reviewed workspace missing for {task_key}"))?;
         if !source_root.starts_with(&workspace) { bail!("reviewed task workspace is outside workspace"); }
+        let task_base = git_rev(&source_root, &["rev-parse", "HEAD"])?;
+        if task_base != source_head {
+            bail!("source branch changed during plan execution; task {task_key} was based on {task_base}, current base is {source_head}");
+        }
         let tracked = Command::new("git").args(["diff", "--name-only", "HEAD"]).current_dir(&source_root).output()?;
         let untracked = Command::new("git").args(["ls-files", "--others"]).current_dir(&source_root).output()?;
         if !tracked.status.success() || !untracked.status.success() {
@@ -201,9 +211,17 @@ fn assemble_delivery(
 }
 
 
+
+fn git_rev(dir: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git").args(args).current_dir(dir).output()?;
+    if !output.status.success() { bail!("git {:?} failed: {}", args, String::from_utf8_lossy(&output.stderr)); }
+    Ok(String::from_utf8(output.stdout)?.trim().to_string())
+}
+
 fn safe_delivery_path(root: &Path, relative: &str) -> Result<PathBuf> {
     let path = Path::new(relative);
-    if relative.is_empty() || relative == ".git" || relative.starts_with(".git/")
+    if relative.is_empty() || relative.chars().any(char::is_control)
+        || relative == ".git" || relative.starts_with(".git/")
         || path.components().any(|part| !matches!(part, Component::Normal(_)))
     {
         bail!("invalid delivery output path: {relative}");
