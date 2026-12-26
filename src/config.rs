@@ -13,7 +13,7 @@ impl FactoryConfig {
             .context("TARGET_REPO must point to the Git repository to modify")?;
         Ok(Self {
             endpoint: env::var("POLYSTRATA_URL").unwrap_or_else(|_| "http://127.0.0.1:8081/v1/chat/completions".into()),
-            model: env::var("POLYSTRATA_MODEL").unwrap_or_else(|_| "local-model".into()),
+            model: env::var("POLYSTRATA_MODEL").unwrap_or_else(|_| "swift-qwen4-35b-a3b-uncensored-heretic-gsq-rco-iq3_xxs".into()),
             temperature: 0.15, max_tokens: 4096,
             worktrees_dir: home.join("worktrees"), queue_dir: home.join("queue"),
             done_dir: home.join("done"), failed_dir: home.join("failed"), repo_dir,
