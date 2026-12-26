@@ -149,7 +149,11 @@ Dashboard binds to loopback by default. Remote access requires explicit configur
 - [x] CLI invocation of a role against a persisted task; outputs are stored in agent history and audit log.
 - [x] Planner output validation, DAG persistence and normalized dependency edges in SQLite.
 - [x] Plan inspection and explicit operator approval/rejection with approval/audit records.
-- [ ] Automatic scheduling, execution and crash-resume of approved plan items.
+- [x] Transactional claim and persistent run records for plan nodes.
+- [x] Developer patch preparation in dedicated per-node Git worktrees; no generated code is executed.
+- [x] Scheduler blocks dependent nodes until predecessor status is REVIEWED.
+- [ ] Independent review workflow to mark nodes REVIEWED, plus automatic downstream scheduling.
+- [ ] Sandboxed command execution, resource quotas and crash recovery/reconciliation.
 - [ ] Sandbox, review/approval workflow, API/dashboard and delivery tooling.
 
 These checkboxes record implementation presence only, not verified behavior. The full Stage 2 campaign remains pending.
