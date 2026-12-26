@@ -12,6 +12,7 @@ pub struct FactoryConfig {
     pub max_tokens: u32,
     pub repo_dir: PathBuf,
     pub projects_dir: PathBuf,
+    pub workspace_dir: PathBuf,
     pub worktrees_dir: PathBuf,
     pub queue_dir: PathBuf,
     pub done_dir: PathBuf,
@@ -38,7 +39,8 @@ impl FactoryConfig {
             max_tokens: 4096,
             repo_dir,
             projects_dir: home.join("projects"),
-            worktrees_dir: home.join("worktrees"),
+            workspace_dir: home.join("workspace"),
+            worktrees_dir: home.join("workspace").join("projects"),
             queue_dir: home.join("queue"),
             done_dir: home.join("done"),
             failed_dir: home.join("failed"),
@@ -53,7 +55,7 @@ impl FactoryConfig {
                 anyhow::bail!("TARGET_REPO must point to the default Git repository");
             }
             let mut project = self.clone();
-            project.worktrees_dir = self.worktrees_dir.join("default");
+            project.worktrees_dir = self.workspace_dir.join("projects").join("default");
             return Ok(project);
         }
         if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -73,7 +75,7 @@ impl FactoryConfig {
                 .with_context(|| format!("parsing legacy project manifest {}", manifest_path.display()))?;
             project.repo_dir = manifest.repository;
         }
-        project.worktrees_dir = self.projects_dir.join(project_id).join("worktrees");
+        project.worktrees_dir = self.workspace_dir.join("projects").join(project_id).join("tasks");
         Ok(project)
     }
 }
