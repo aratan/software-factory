@@ -739,7 +739,13 @@ impl Store {
             "SELECT EXISTS(SELECT 1 FROM artifacts WHERE task_id=?1 AND kind='DELIVERY_REPORT')",
             [&task_id], |row| row.get(0)
         )?;
-        if !report_exists { bail!("prepare a delivery report before approving delivery"); }
+        let commit_exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM artifacts WHERE task_id=?1 AND kind='DELIVERY_COMMIT')",
+            [&task_id], |row| row.get(0)
+        )?;
+        if !report_exists || !commit_exists {
+            bail!("assemble a delivery workspace and prepare its report before approving delivery");
+        }
         let task = self.get_task(&task_id)?.context("parent task not found")?;
         if task.status != TaskStatus::AwaitingOperatorApproval {
             bail!("delivery approval requires AWAITING_OPERATOR_APPROVAL (current: {})", task.status.as_str());
