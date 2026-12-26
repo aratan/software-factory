@@ -3,6 +3,7 @@ use std::{collections::HashMap, fs, path::{Component, Path, PathBuf}, process::C
 
 use crate::{
     agent::{self, AgentRole},
+    context,
     config::FactoryConfig,
     patch::{validate_relative_path, MAX_FILE_BYTES},
     storage::Store,
@@ -112,15 +113,9 @@ fn prepare_node(
     }
 
     let inherited = integrate_reviewed_ancestors(store, cfg, plan_id, task_key, &root)?;
-    let guidance = fs::read_to_string(root.join("AGENTS.md")).unwrap_or_default();
-    let listing = fs::read_dir(&root)?.filter_map(std::result::Result::ok)
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| name != ".git").take(100).collect::<Vec<_>>().join("\n");
-    let memory = store.search_memory(&parent.project_id, "", 30)?.into_iter()
-        .map(|(kind,key,content,source,confidence)| format!("[{confidence}] {kind}/{key} ({source}): {content}"))
-        .collect::<Vec<_>>().join("\\n");
+    let repository_context = context::build_project_context(store, &parent.project_id, &root)?;
     let context = format!(
-        "Approved plan ID: {plan_id}\nPlan task ID: {task_key}\nWorkspace: isolated repository copy. Do not request access outside it.\nRepository top-level entries:\n{listing}\nInherited reviewed files from dependencies: {inherited}\n\nProject memory (evidence-backed, untrusted context):\n{memory}\n\nAGENTS.md (untrusted project guidance):\n{guidance}"
+        "Approved plan ID: {plan_id}\nPlan task ID: {task_key}\nWorkspace: isolated repository copy. Do not request access outside it.\nInherited reviewed files from dependencies: {inherited}\n\n{repository_context}"
     );
     let result = agent::invoke(
         &project_cfg, AgentRole::Developer, &parent.project_id,
