@@ -124,7 +124,17 @@ pub fn invoke(
     match role {
         AgentRole::Planner if output.tasks.is_empty() => bail!("planner must return at least one task"),
         AgentRole::Developer if output.files.is_empty() => bail!("developer must return at least one file change"),
+        AgentRole::Reviewer if !output.files.is_empty() || !output.tasks.is_empty() =>
+            bail!("reviewer may return findings but cannot propose file writes or plan tasks"),
+        AgentRole::Developer if !output.tasks.is_empty() =>
+            bail!("developer cannot modify the approved plan graph"),
         _ => {}
+    }
+    if role != AgentRole::Developer && !output.files.is_empty() {
+        bail!("only the Developer role may return file changes");
+    }
+    if role != AgentRole::Planner && !output.tasks.is_empty() {
+        bail!("only the Planner role may return plan tasks");
     }
     if output.files.len() > 8 {
         bail!("agent returned more than 8 file changes");
