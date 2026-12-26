@@ -26,7 +26,7 @@ impl Store {
 
     fn migrate(&self) -> Result<()> {
         let version: i64 = self.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 3 {
+        if version > 4 {
             bail!("database schema version {version} is newer than this binary supports");
         }
         if version == 0 {
@@ -144,6 +144,29 @@ impl Store {
                  ALTER TABLE runs ADD COLUMN error TEXT;
                  CREATE INDEX runs_plan_task ON runs(plan_id, plan_task_key);
                  PRAGMA user_version = 3;"
+            )?;
+            tx.commit()?;
+        }
+        let current: i64 = self.connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if current == 3 {
+            let tx = self.connection.unchecked_transaction()?;
+            tx.execute_batch(
+                "ALTER TABLE plan_tasks ADD COLUMN review_json TEXT;
+                 CREATE TABLE project_memory (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    source_ref TEXT NOT NULL,
+                    confidence TEXT NOT NULL DEFAULT 'unverified',
+                    version INTEGER NOT NULL DEFAULT 1,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    UNIQUE(project_id, kind, key)
+                 );
+                 CREATE INDEX project_memory_lookup ON project_memory(project_id, kind, key);
+                 PRAGMA user_version = 4;"
             )?;
             tx.commit()?;
         }
@@ -404,6 +427,124 @@ impl Store {
             "SELECT task_key,objective,status,worktree,branch FROM plan_tasks WHERE plan_id=?1 ORDER BY position"
         )?;
         let rows = statement.query_map([plan_id], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
+        rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
+    }
+
+    pub fn save_review_result(&self, plan_id: &str, task_key: &str, review_json: &str, actor: &str) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let changed = tx.execute(
+            "UPDATE plan_tasks SET status='AWAITING_OPERATOR_APPROVAL', review_json=?1
+             WHERE plan_id=?2 AND task_key=?3 AND status='PATCH_READY'",
+            params![review_json, plan_id, task_key],
+        )?;
+        if changed != 1 { bail!("review requires a PATCH_READY task; review may already exist or execution is incomplete"); }
+        let task_id: String = tx.query_row("SELECT task_id FROM plans WHERE id=?1", [plan_id], |row| row.get(0))?;
+        let project_id: String = tx.query_row("SELECT project_id FROM tasks WHERE id=?1", [&task_id], |row| row.get(0))?;
+        let now = now_ms();
+        tx.execute(
+            "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
+             VALUES(?1,?2,'NODE_REVIEW_COMPLETED',?3,?4,?5)",
+            params![project_id, task_id, actor, serde_json::json!({"plan_id":plan_id,"task_key":task_key}).to_string(), now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn decide_plan_task_review(&self, plan_id: &str, task_key: &str, approve: bool, actor: &str) -> Result<()> {
+        let tx = self.connection.unchecked_transaction()?;
+        let (task_id, status): (String, String) = tx.query_row(
+            "SELECT p.task_id, pt.status FROM plans p JOIN plan_tasks pt ON pt.plan_id=p.id
+             WHERE p.id=?1 AND pt.task_key=?2",
+            params![plan_id, task_key], |row| Ok((row.get(0)?, row.get(1)?))
+        ).optional()?.context("plan task not found")?;
+        if status != "AWAITING_OPERATOR_APPROVAL" {
+            bail!("operator decision requires AWAITING_OPERATOR_APPROVAL (current: {status})");
+        }
+        let next = if approve { "REVIEWED" } else { "REJECTED" };
+        let now = now_ms();
+        let changed = tx.execute(
+            "UPDATE plan_tasks SET status=?1 WHERE plan_id=?2 AND task_key=?3 AND status='AWAITING_OPERATOR_APPROVAL'",
+            params![next, plan_id, task_key],
+        )?;
+        if changed != 1 { bail!("review decision lost a concurrent update"); }
+        tx.execute(
+            "INSERT INTO approvals(id,task_id,kind,decision,actor,details,created_at)
+             VALUES(?1,?2,'NODE_REVIEW',?3,?4,?5,?6)",
+            params![Uuid::new_v4().to_string(), task_id, next, actor, format!("{plan_id}:{task_key}"), now],
+        )?;
+        let project_id: String = tx.query_row("SELECT project_id FROM tasks WHERE id=?1", [&task_id], |row| row.get(0))?;
+        tx.execute(
+            "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
+             VALUES(?1,?2,'NODE_REVIEW_DECIDED',?3,?4,?5)",
+            params![project_id, task_id, actor, serde_json::json!({"plan_id":plan_id,"task_key":task_key,"decision":next}).to_string(), now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn recover_interrupted_runs(&self) -> Result<usize> {
+        let tx = self.connection.unchecked_transaction()?;
+        let now = now_ms();
+        let count = tx.execute(
+            "UPDATE plan_tasks SET status='BLOCKED', error='Process stopped while task was RUNNING; inspect workspace before retry.'
+             WHERE status='RUNNING'",
+            [],
+        )?;
+        tx.execute(
+            "UPDATE runs SET status='INTERRUPTED', finished_at=?1,
+             error='Process stopped while task was RUNNING; workspace retained for inspection.'
+             WHERE status='RUNNING'",
+            [now],
+        )?;
+        tx.execute(
+            "INSERT INTO audit_events(project_id,task_id,event,actor,payload_json,created_at)
+             SELECT t.project_id,t.id,'RUNS_RECOVERED','recovery',
+             json_object('interrupted_nodes',?1),?2
+             FROM tasks t WHERE EXISTS (SELECT 1 FROM plans p JOIN plan_tasks pt ON pt.plan_id=p.id
+             WHERE p.task_id=t.id AND pt.status='BLOCKED' AND pt.error LIKE 'Process stopped%')",
+            params![count as i64, now],
+        )?;
+        tx.commit()?;
+        Ok(count)
+    }
+
+    pub fn plan_task_review(&self, plan_id: &str, task_key: &str) -> Result<Option<String>> {
+        self.connection.query_row(
+            "SELECT review_json FROM plan_tasks WHERE plan_id=?1 AND task_key=?2",
+            params![plan_id, task_key], |row| row.get(0)
+        ).optional().map_err(Into::into)
+    }
+
+    pub fn save_memory(&self, project_id: &str, kind: &str, key: &str, content: &str, source_ref: &str, confidence: &str) -> Result<()> {
+        if !matches!(confidence, "verified" | "observed" | "inferred" | "unverified") {
+            bail!("memory confidence must be verified, observed, inferred or unverified");
+        }
+        if kind.trim().is_empty() || key.trim().is_empty() || content.trim().is_empty() || source_ref.trim().is_empty() {
+            bail!("memory kind, key, content and source reference are required");
+        }
+        let now = now_ms();
+        self.connection.execute(
+            "INSERT INTO project_memory(id,project_id,kind,key,content,source_ref,confidence,version,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,1,?8,?8)
+             ON CONFLICT(project_id,kind,key) DO UPDATE SET content=excluded.content,
+             source_ref=excluded.source_ref, confidence=excluded.confidence,
+             version=project_memory.version+1, updated_at=excluded.updated_at",
+            params![Uuid::new_v4().to_string(), project_id, kind, key, content, source_ref, confidence, now],
+        )?;
+        self.audit(Some(project_id), None, "PROJECT_MEMORY_UPSERTED", "operator",
+            &serde_json::json!({"kind":kind,"key":key,"confidence":confidence}).to_string())?;
+        Ok(())
+    }
+
+    pub fn search_memory(&self, project_id: &str, query: &str, limit: usize) -> Result<Vec<(String,String,String,String,String)>> {
+        let pattern = format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"));
+        let mut statement = self.connection.prepare(
+            "SELECT kind,key,content,source_ref,confidence FROM project_memory
+             WHERE project_id=?1 AND (key LIKE ?2 ESCAPE '\\' OR content LIKE ?2 ESCAPE '\\')
+             ORDER BY updated_at DESC LIMIT ?3"
+        )?;
+        let rows = statement.query_map(params![project_id, pattern, limit.min(100) as i64],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)))?;
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
     }
 
