@@ -2,12 +2,12 @@ use anyhow::{Context, Result};
 use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
-    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    net::{IpAddr, SocketAddr, TcpListener, TcpStream},
     time::Duration,
 };
 use uuid::Uuid;
 
-use crate::storage::Store;
+use crate::{artifacts, config::FactoryConfig, storage::Store};
 
 const MAX_HEADERS: usize = 16 * 1024;
 const MAX_BODY: usize = 64 * 1024;
@@ -98,7 +98,10 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
         let reviews = store.pending_node_reviews()?.into_iter().map(|(plan_id,task_key,review)| {
             serde_json::json!({"plan_id":plan_id,"task_key":task_key,"review":serde_json::from_str::<serde_json::Value>(&review).unwrap_or(serde_json::Value::Null)})
         }).collect::<Vec<_>>();
-        return json(stream, 200, &serde_json::json!({"plans":plans,"reviews":reviews}));
+        let deliveries = store.ready_delivery_plans()?.into_iter().map(|(plan_id,task_id)| {
+            serde_json::json!({"plan_id":plan_id,"task_id":task_id})
+        }).collect::<Vec<_>>();
+        return json(stream, 200, &serde_json::json!({"plans":plans,"reviews":reviews,"deliveries":deliveries}));
     }
     if method == "GET" && path.starts_with("/api/plans/") {
         let id = path.trim_start_matches("/api/plans/");
@@ -110,6 +113,18 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
     if method == "POST" {
         if !authorized { return respond(stream, 401, "application/json", r#"{"error":"Bearer token required"}"#); }
         let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
+        if segments.len() == 4 && segments[0] == "api" && segments[1] == "delivery"
+            && matches!(segments[3], "prepare" | "approve")
+        {
+            let plan_id = segments[2];
+            if segments[3] == "prepare" {
+                let cfg = FactoryConfig::from_env()?;
+                let path = artifacts::prepare_delivery_report(&store, &cfg, plan_id)?;
+                return json(stream, 200, &serde_json::json!({"ok":true,"report_path":path.to_string_lossy()}));
+            }
+            store.approve_delivery(plan_id, "dashboard-operator")?;
+            return json(stream, 200, &serde_json::json!({"ok":true,"plan_id":plan_id,"decision":"approved"}));
+        }
         if segments.len() == 4 && segments[0] == "api" && segments[1] == "plans"
             && matches!(segments[3], "approve" | "reject")
         {
@@ -161,7 +176,7 @@ button.secondary{background:#344452;color:#eef3f7}pre{white-space:pre-wrap;overf
 <h2>Projects</h2><section id="projects" class="panel">Loading…</section>
 <h2>Tasks</h2><section id="tasks" class="panel">Loading…</section>
 <h2>Plan approvals</h2><section id="plans" class="panel">Loading…</section>
-<h2>Implementation reviews</h2><section id="reviews" class="panel">Loading…</section>
+<h2>Implementation reviews</h2><section id="reviews" class="panel">Loading…</section>\n<h2>Delivery approval</h2><section id="deliveries" class="panel">Loading…</section>
 <div id="message" class="muted" role="status"></div>
 <script>
 async function api(path,method='GET'){const headers={};if(method==='POST')headers.Authorization='Bearer '+document.getElementById('token').value;const r=await fetch(path,{method,headers});const t=await r.text();if(!r.ok)throw Error(t||r.statusText);return t?JSON.parse(t):{}}
@@ -173,6 +188,7 @@ const p=document.getElementById('projects');p.replaceChildren();projects.forEach
 const t=document.getElementById('tasks');t.replaceChildren();tasks.forEach(x=>{const d=el('div','');d.className='item';d.append(el('strong',x.title+' — '+x.status),el('div','Project: '+x.project_id),el('div',x.objective));t.append(d)});if(!tasks.length)t.textContent='No tasks.';
 const ps=document.getElementById('plans');ps.replaceChildren();pending.plans.forEach(x=>{const d=el('div','');d.className='item';d.append(el('strong','Plan '+x.id),el('pre',JSON.stringify(x.content,null,2)));action(d,'Approve','/api/plans/'+x.id+'/approve');action(d,'Reject','/api/plans/'+x.id+'/reject');ps.append(d)});if(!pending.plans.length)ps.textContent='No plan approvals pending.';
 const rs=document.getElementById('reviews');rs.replaceChildren();pending.reviews.forEach(x=>{const d=el('div','');d.className='item';d.append(el('strong',x.plan_id+' / '+x.task_key),el('pre',JSON.stringify(x.review,null,2)));action(d,'Approve review','/api/plans/'+x.plan_id+'/nodes/'+x.task_key+'/approve');action(d,'Reject review','/api/plans/'+x.plan_id+'/nodes/'+x.task_key+'/reject');rs.append(d)});if(!pending.reviews.length)rs.textContent='No implementation reviews pending.';
+const ds=document.getElementById('deliveries');ds.replaceChildren();pending.deliveries.forEach(x=>{const d=el('div','');d.className='item';d.append(el('strong','Delivery '+x.plan_id),el('div','Task '+x.task_id));action(d,'Prepare report','/api/delivery/'+x.plan_id+'/prepare');action(d,'Approve delivery','/api/delivery/'+x.plan_id+'/approve');ds.append(d)});if(!pending.deliveries.length)ds.textContent='No delivery approvals ready.';
 }catch(e){document.getElementById('message').textContent=e.message}}
 load();
 </script></body></html>"#;
