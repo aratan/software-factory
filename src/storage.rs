@@ -688,6 +688,17 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
     }
 
+    pub fn get_artifact(&self, task_id: &str, kind: &str) -> Result<Option<(String,Option<String>)>> {
+        self.connection.query_row(
+            "SELECT path,sha256 FROM artifacts WHERE task_id=?1 AND kind=?2 ORDER BY created_at DESC LIMIT 1",
+            params![task_id, kind], |row| Ok((row.get(0)?,row.get(1)?))
+        ).optional().map_err(Into::into)
+    }
+
+    pub fn record_external_action(&self, project_id: &str, task_id: &str, event: &str, actor: &str, payload: &str) -> Result<()> {
+        self.audit(Some(project_id), Some(task_id), event, actor, payload)
+    }
+
     pub fn record_artifact(&self, project_id: &str, task_id: &str, kind: &str, path: &str, digest: &str) -> Result<()> {
         self.connection.execute(
             "INSERT INTO artifacts(id,project_id,task_id,kind,path,sha256,created_at)
