@@ -144,6 +144,6 @@ Implemented: the original local inference/ticket prototype; SQLite schema migrat
 
 Implemented additionally: eight role contracts and a PolyStrata-backed agent invocation command; structured agent outputs are persisted against their task and audited. Agent invocations currently produce proposals only and are not yet orchestrated by a planner/scheduler.
 
-Implemented additionally: planner output is validated as a DAG, persisted in SQLite with normalized dependency edges, and gated by an explicit operator approval/rejection decision.
+Implemented additionally: planner output is validated as a DAG, persisted in SQLite with normalized dependency edges, and gated by explicit operator approval/rejection. The scheduler transactionally claims eligible plan nodes, records runs, creates isolated per-node worktrees/branches, invokes the Developer role and writes bounded patches into those worktrees.
 
-Not implemented yet: sandboxed command execution and resource quotas, independent review that advances plan nodes to `REVIEWED`, project memory, delivery approvals, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
+Not implemented yet: execution of generated commands/code, real OS sandboxing and resource quotas, independent review that advances plan nodes to `REVIEWED`, automatic downstream scheduling, project memory, delivery approvals, local HTTP API/dashboard, GitHub integration, deployment, or release automation. The SQLite schema includes initial tables for these records, but their workflows are not implemented.
