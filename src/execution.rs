@@ -6,6 +6,7 @@ use crate::{
     context,
     config::FactoryConfig,
     patch::{validate_relative_path, MAX_FILE_BYTES},
+    snapshot,
     storage::Store,
 };
 
@@ -161,44 +162,46 @@ fn integrate_reviewed_ancestors(
 ) -> Result<String> {
     let workspace = cfg.workspace_dir.canonicalize()
         .context("configured workspace must exist before dependency integration")?;
-    let ancestors = store.reviewed_ancestor_workspaces(plan_id, task_key)?;
-    let mut files: HashMap<String, Vec<u8>> = HashMap::new();
-    for (ancestor_key, ancestor_path) in ancestors {
+    let ancestor_keys = store.reviewed_ancestor_workspaces(plan_id, task_key)?
+        .into_iter().map(|(key,_)| key).collect::<std::collections::HashSet<_>>();
+    let ordered = store.ordered_reviewed_plan_tasks(plan_id)?;
+    let mut files: HashMap<String,(Vec<u8>,String)> = HashMap::new();
+
+    for (ancestor_key, _objective, ancestor_path, _branch) in ordered {
+        if !ancestor_keys.contains(&ancestor_key) { continue; }
         let source_root = PathBuf::from(&ancestor_path).canonicalize()
             .with_context(|| format!("reviewed dependency workspace missing: {ancestor_key}"))?;
         if !source_root.starts_with(&workspace) {
             bail!("dependency workspace is outside configured workspace: {ancestor_key}");
         }
-        let tracked = Command::new("git").args(["diff", "--name-only", "HEAD"])
-            .current_dir(&source_root).output()?;
-        if !tracked.status.success() { bail!("could not inspect dependency diff: {ancestor_key}"); }
-        let untracked = Command::new("git").args(["ls-files", "--others"])
-            .current_dir(&source_root).output()?;
-        if !untracked.status.success() { bail!("could not inspect dependency untracked files: {ancestor_key}"); }
-        let tracked_names = String::from_utf8_lossy(&tracked.stdout).into_owned();
-        let untracked_names = String::from_utf8_lossy(&untracked.stdout).into_owned();
-        let paths = tracked_names.lines()
-            .chain(untracked_names.lines())
-            .map(str::to_string).collect::<std::collections::BTreeSet<_>>();
-        for relative in paths {
-            validate_relative_path(&relative)?;
-            let source = safe_path(&source_root, &relative)?;
-            let metadata = fs::symlink_metadata(&source)?;
-            if metadata.file_type().is_symlink() || !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
-                bail!("unsafe or oversized dependency output: {ancestor_key}:{relative}");
-            }
-            let bytes = fs::read(&source)?;
-            if let Some(previous) = files.get(&relative) {
+        let changes = snapshot::collect_changed_files(&source_root)?;
+        let review_json = store.plan_task_review(plan_id, &ancestor_key)?
+            .context("reviewed dependency has no persisted review record")?;
+        let review: serde_json::Value = serde_json::from_str(&review_json)?;
+        let expected = review.get("workspace_digest").and_then(serde_json::Value::as_str)
+            .context("dependency review has no workspace digest; review it again")?;
+        if snapshot::digest(&changes) != expected {
+            bail!("reviewed dependency workspace changed after approval: {ancestor_key}");
+        }
+        let ancestor_ancestors = store.reviewed_ancestor_workspaces(plan_id, &ancestor_key)?
+            .into_iter().map(|(key,_)| key).collect::<std::collections::HashSet<_>>();
+        for (relative, bytes) in changes {
+            if let Some((previous, origin)) = files.get(&relative) {
                 if previous != &bytes {
-                    bail!("dependency conflict: multiple reviewed ancestors changed {relative}");
+                    if ancestor_ancestors.contains(origin) {
+                        files.insert(relative, (bytes, ancestor_key.clone()));
+                    } else {
+                        bail!("dependency conflict: unrelated reviewed ancestors changed {relative} ({origin}, {ancestor_key})");
+                    }
                 }
             } else {
-                files.insert(relative, bytes);
+                files.insert(relative, (bytes, ancestor_key.clone()));
             }
         }
     }
+
     let mut names = Vec::new();
-    for (relative, bytes) in files {
+    for (relative, (bytes, _origin)) in files {
         let target = safe_path(destination, &relative)?;
         if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
         let target = safe_path(destination, &relative)?;
@@ -206,6 +209,21 @@ fn integrate_reviewed_ancestors(
         names.push(relative);
     }
     names.sort();
+    if !names.is_empty() {
+        let mut add = Command::new("git");
+        add.args(["--literal-pathspecs", "add", "-f", "--"]);
+        for name in &names { add.arg(name); }
+        if !add.current_dir(destination).status()?.success() {
+            bail!("could not stage reviewed dependency outputs");
+        }
+        let commit = Command::new("git")
+            .args(["-c","core.hooksPath=/dev/null","-c","user.name=Software Factory","-c","user.email=software-factory@localhost",
+                "commit","-m",&format!("Import reviewed dependencies for {task_key}")])
+            .current_dir(destination).output()?;
+        if !commit.status.success() {
+            bail!("could not checkpoint reviewed dependency outputs: {}", String::from_utf8_lossy(&commit.stderr));
+        }
+    }
     Ok(names.join(", "))
 }
 
