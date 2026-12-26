@@ -216,6 +216,9 @@ impl Store {
         if !task.status.can_transition_to(next) {
             bail!("invalid task transition: {} -> {}", task.status.as_str(), next.as_str());
         }
+        if next == TaskStatus::Ready && matches!(task.status, TaskStatus::Planned | TaskStatus::AwaitingPlanApproval) {
+            bail!("READY requires an approved persisted plan; use 'plan approve <plan-id>'");
+        }
         let now = now_ms();
         let tx = self.connection.unchecked_transaction()?;
         let changed = tx.execute(
@@ -387,10 +390,11 @@ impl Store {
             params![status,worktree,branch,error,plan_id,task_key],
         )?;
         if changed != 1 { bail!("plan task is not RUNNING or was changed concurrently"); }
-        tx.execute(
-            "UPDATE runs SET status=?1,finished_at=?2,error=?3 WHERE id=?4 AND status='RUNNING'",
-            params![status,now_ms(),error,run_id],
+        let run_changed = tx.execute(
+            "UPDATE runs SET status=?1,finished_at=?2,error=?3 WHERE id=?4 AND status='RUNNING' AND plan_id=?5 AND plan_task_key=?6",
+            params![status,now_ms(),error,run_id,plan_id,task_key],
         )?;
+        if run_changed != 1 { bail!("execution run record is missing or no longer RUNNING"); }
         tx.commit()?;
         Ok(())
     }
