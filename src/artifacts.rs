@@ -104,7 +104,7 @@ fn assemble_delivery(
     let source_remote = Command::new("git").args(["remote", "get-url", "origin"])
         .current_dir(&source).output().ok()
         .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .map(|output| sanitize_remote(String::from_utf8_lossy(&output.stdout).trim()))
         .filter(|remote| !remote.is_empty());
     let destination_text = destination.to_str().context("delivery path is not UTF-8")?;
     let clone = Command::new("git").args(["-c", "core.hooksPath=/dev/null", "clone", "--no-hardlinks", "--local", "--branch", &cfg.default_branch, "--", source_text, destination_text]).output()?;
@@ -211,6 +211,19 @@ fn assemble_delivery(
 }
 
 
+
+
+fn sanitize_remote(remote: &str) -> String {
+    if let Some(rest) = remote.strip_prefix("https://") {
+        let without_userinfo = rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest);
+        return format!("https://{without_userinfo}");
+    }
+    if let Some(rest) = remote.strip_prefix("http://") {
+        let without_userinfo = rest.rsplit_once('@').map(|(_, host_path)| host_path).unwrap_or(rest);
+        return format!("http://{without_userinfo}");
+    }
+    remote.to_string()
+}
 
 fn git_rev(dir: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git").args(args).current_dir(dir).output()?;
