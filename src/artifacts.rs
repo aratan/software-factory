@@ -161,17 +161,9 @@ fn assemble_delivery(
     }
 
     for (relative, (bytes, _origin)) in &merged {
-        let target = root.join(relative);
-        if !target.starts_with(&root) { bail!("delivery output escapes workspace"); }
+        let target = safe_delivery_path(&root, relative)?;
         if let Some(parent) = target.parent() { fs::create_dir_all(parent)?; }
-        let mut cursor = root.clone();
-        for component in Path::new(relative).components() {
-            let Component::Normal(part) = component else { bail!("invalid delivery path"); };
-            cursor.push(part);
-            if let Ok(meta) = fs::symlink_metadata(&cursor) {
-                if meta.file_type().is_symlink() { bail!("symlink in delivery destination: {relative}"); }
-            }
-        }
+        let target = safe_delivery_path(&root, relative)?;
         fs::write(target, bytes)?;
     }
 
@@ -190,6 +182,30 @@ fn assemble_delivery(
     if !revision.status.success() { bail!("could not read delivery commit SHA"); }
     let commit_sha = String::from_utf8(revision.stdout)?.trim().to_string();
     Ok((root, branch, commit_sha))
+}
+
+
+fn safe_delivery_path(root: &Path, relative: &str) -> Result<PathBuf> {
+    let path = Path::new(relative);
+    if relative.is_empty() || relative == ".git" || relative.starts_with(".git/")
+        || path.components().any(|part| !matches!(part, Component::Normal(_)))
+    {
+        bail!("invalid delivery output path: {relative}");
+    }
+    let root = root.canonicalize()?;
+    let mut cursor = root.clone();
+    for component in path.components() {
+        let Component::Normal(part) = component else { bail!("invalid delivery path component"); };
+        cursor.push(part);
+        match fs::symlink_metadata(&cursor) {
+            Ok(meta) if meta.file_type().is_symlink() => bail!("symlink in delivery destination: {relative}"),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    if !cursor.starts_with(&root) { bail!("delivery output escapes workspace"); }
+    Ok(cursor)
 }
 
 fn now_iso() -> String {
