@@ -86,18 +86,30 @@ fn handle_inner(stream: &mut TcpStream, database: &std::path::Path, token: &str)
         headers.push_str(&line);
     }
     let mut content_length = 0usize;
+    let mut saw_content_length = false;
+    let mut invalid_framing = false;
     let mut authorized = false;
     for line in headers.lines() {
         if let Some((name, value)) = line.split_once(':') {
             if name.eq_ignore_ascii_case("content-length") {
+                if saw_content_length { invalid_framing = true; }
+                saw_content_length = true;
                 content_length = value.trim().parse().unwrap_or(MAX_BODY + 1);
+            }
+            if name.eq_ignore_ascii_case("transfer-encoding")
+                && !value.trim().eq_ignore_ascii_case("identity")
+            {
+                invalid_framing = true;
             }
             if name.eq_ignore_ascii_case("authorization") {
                 authorized = value.trim().strip_prefix("Bearer ").is_some_and(|candidate| candidate == token);
             }
         }
     }
-    if content_length > MAX_BODY { return respond(stream, 413, "text/plain", "body too large"); }
+    if invalid_framing {
+        return respond(stream, 400, "application/json", r#"{"error":"unsupported or ambiguous request framing"}"#);
+    }
+    if content_length > MAX_BODY { return respond(stream, 413, "application/json", r#"{"error":"body too large"}"#); }
     let mut body = vec![0u8; content_length];
     reader.read_exact(&mut body)?;
     let mut parts = request_line.split_whitespace();
