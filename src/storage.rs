@@ -695,6 +695,16 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
     }
 
+    pub fn approved_plan_ids(&self) -> Result<Vec<String>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id FROM plans WHERE status = 'APPROVED' ORDER BY created_at ASC"
+        )?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut ids = Vec::new();
+        for row in rows { ids.push(row?); }
+        Ok(ids)
+    }
+
     pub fn pending_plans(&self) -> Result<Vec<(String,String,String)>> {
         let mut statement = self.connection.prepare(
             "SELECT id,task_id,content_json FROM plans WHERE status='PENDING' ORDER BY created_at"
