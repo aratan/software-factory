@@ -316,7 +316,7 @@ button.secondary{background:#344452;color:#eef3f7}pre{white-space:pre-wrap;overf
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.item{border-top:1px solid #34414d;padding:12px 0}
 </style></head><body>
 <header><div><h1>Software Factory</h1><div class="muted">Local operator dashboard · read-only by default</div></div><button class="secondary" onclick="load()">Refresh</button></header>
-<section class="panel"><div class="row"><label for="token">Operator token</label><input id="token" type="password" autocomplete="off" placeholder="Paste token printed by the service"></div><small>Required only for approve/reject actions. The token is held in this page's memory only.</small></section>
+<section class="panel"><div class="row"><label for="token">Operator token</label><input id="token" type="password" autocomplete="off" placeholder="Paste token printed by the service"></div><small>Required for every write action. The token is held in this page's memory only.</small></section>
 <h2>Projects</h2><section id="projects" class="panel">Loading…</section>
 <h2>Tasks</h2><section id="tasks" class="panel">Loading…</section>
 <h2>Plan approvals</h2><section id="plans" class="panel">Loading…</section>
