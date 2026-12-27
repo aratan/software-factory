@@ -59,6 +59,17 @@ pub fn serve(database: &std::path::Path, address: &str) -> Result<()> {
 }
 
 fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Result<()> {
+    match handle_inner(stream, database, token) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            eprintln!("[api] request failed: {error:#}");
+            let _ = respond(stream, 500, "application/json", r#"{"error":"internal server error"}"#);
+            Ok(())
+        }
+    }
+}
+
+fn handle_inner(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line)? == 0 { return Ok(()); }
@@ -301,7 +312,7 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &str) 
     let reason = match status {
         200 => "OK", 201 => "Created", 202 => "Accepted", 400 => "Bad Request",
         401 => "Unauthorized", 404 => "Not Found", 409 => "Conflict", 413 => "Payload Too Large",
-        414 => "URI Too Long", 431 => "Request Header Fields Too Large", 503 => "Service Unavailable",
+        414 => "URI Too Long", 431 => "Request Header Fields Too Large", 500 => "Internal Server Error", 503 => "Service Unavailable",
         _ => "Error",
     };
     write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\nConnection: close\r\n\r\n{}",
