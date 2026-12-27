@@ -156,6 +156,27 @@ fn handle_inner(stream: &mut TcpStream, database: &std::path::Path, token: &str)
         }).collect::<Vec<_>>();
         return json(stream, 200, &serde_json::json!({"plans":plans,"reviews":reviews,"deliveries":deliveries}));
     }
+    if method == "GET" && (path.ends_with("/messages") || path.ends_with("/events")) {
+        let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
+        if segments.len() != 5 || segments[0..3] != ["api", "v1", "tasks"] {
+            return respond(stream, 404, "application/json", r#"{"error":"not found"}"#);
+        }
+        let Some(_task) = store.get_task(segments[3])? else {
+            return respond(stream, 404, "application/json", r#"{"error":"task not found"}"#);
+        };
+        if segments[4] == "messages" {
+            let rows = store.list_task_messages(segments[3], 100)?;
+            let items = rows.into_iter().map(|(role,model,content,created_at)| {
+                serde_json::json!({"role":role,"model":model,"content":content,"created_at":created_at})
+            }).collect::<Vec<_>>();
+            return json(stream, 200, &serde_json::json!({"task_id":segments[3],"items":items}));
+        }
+        let rows = store.list_task_events(segments[3], 200)?;
+        let items = rows.into_iter().map(|(id,event,actor,payload,created_at)| {
+            serde_json::json!({"id":id,"event":event,"actor":actor,"payload":serde_json::from_str::<serde_json::Value>(&payload).unwrap_or(serde_json::Value::Null),"created_at":created_at})
+        }).collect::<Vec<_>>();
+        return json(stream, 200, &serde_json::json!({"task_id":segments[3],"items":items}));
+    }
     if method == "GET" && path.starts_with("/api/v1/tasks/") {
         let id = path.trim_start_matches("/api/v1/tasks/");
         if id.contains('/') || id.is_empty() { return respond(stream, 404, "application/json", r#"{"error":"not found"}"#); }
@@ -311,6 +332,8 @@ fn openapi() -> serde_json::Value {
             "/api/v1/tasks/{task_id}/transition":{"post":{"summary":"Pause, resume or cancel a task through guarded lifecycle transitions","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Transitioned"}}}},
             "/api/v1/tasks/{task_id}/plan":{"post":{"summary":"Generate dependency-aware plan","security":[{"bearerAuth":[]}],"responses":{"201":{"description":"Plan created"}}}},
             "/api/v1/tasks/{task_id}":{"get":{"summary":"Get task","responses":{"200":{"description":"Task"}}}},
+            "/api/v1/tasks/{task_id}/messages":{"get":{"summary":"Read persisted agent messages","responses":{"200":{"description":"Agent messages"}}}},
+            "/api/v1/tasks/{task_id}/events":{"get":{"summary":"Read task audit events","responses":{"200":{"description":"Audit events"}}}},
             "/api/v1/plans/{plan_id}":{"get":{"summary":"Get plan status and nodes","responses":{"200":{"description":"Plan"}}}},
             "/api/v1/plans/{plan_id}/run-next":{"post":{"summary":"Run one eligible plan node","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Node result"}}}},
             "/api/v1/plans/{plan_id}/nodes/{task_key}/retry":{"post":{"summary":"Retry a failed or rejected node","security":[{"bearerAuth":[]}],"responses":{"202":{"description":"Retry queued"}}}},
