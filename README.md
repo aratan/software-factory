@@ -162,6 +162,7 @@ Versioned workflow endpoints (all mutations require Authorization: Bearer <token
 - POST /api/v1/tasks/<task-id>/transition — guarded PAUSED/RUNNING/CANCELLED lifecycle transitions (JSON body: { "status": "PAUSED" })
 - POST /api/v1/tasks/<task-id>/plan — generate and persist a dependency-aware plan through PolyStrata
 - POST /api/v1/plans/<plan-id>/run-next — execute one dependency-ready node
+- POST /api/v1/plans/<plan-id>/nodes/<task-key>/review — run the independent Reviewer agent and store its findings for operator approval
 - POST /api/v1/plans/<plan-id>/nodes/<task-key>/retry — explicitly queue a retry
 - POST /api/v1/projects/<project-id>/memory — store a project-scoped memory entry
 - POST /api/v1/plans/<plan-id>/approve|reject — decide on a plan
