@@ -51,13 +51,16 @@ fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("delivery") {
         return delivery_command(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("scheduler") {
+        return scheduler_command(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("serve") {
         let address = args.get(1).map(String::as_str).unwrap_or("127.0.0.1:8787");
         return api::serve(&database_path(), address);
     }
 
     println!("Software Factory operator CLI");
-    println!("Commands: db, project, task, agent, plan, run, review, memory, delivery, github, polystrata, serve");
+    println!("Commands: db, project, task, agent, plan, run, scheduler, review, memory, delivery, github, polystrata, serve");
     println!("No generated code or verification command is executed automatically.");
     Ok(())
 }
@@ -472,6 +475,54 @@ fn run_command(args: &[String]) -> Result<()> {
         }
         _ => anyhow::bail!("usage: software-factory run <next <plan-id>|status <plan-id>|recover [--force]|retry <plan-id> <task-key>>"),
     }
+}
+
+fn scheduler_command(args: &[String]) -> Result<()> {
+    if args.first().map(String::as_str) != Some("run") {
+        anyhow::bail!("usage: software-factory scheduler run [--once] [--interval-secs N]");
+    }
+    let mut once = false;
+    let mut interval = 5u64;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--once" => once = true,
+            "--interval-secs" if index + 1 < args.len() => {
+                interval = args[index + 1].parse().context("invalid scheduler interval")?;
+                index += 1;
+            }
+            other => anyhow::bail!("unknown scheduler option: {other}"),
+        }
+        index += 1;
+    }
+    if !(1..=3600).contains(&interval) {
+        anyhow::bail!("scheduler interval must be between 1 and 3600 seconds");
+    }
+    let store = open_store()?;
+    let cfg = FactoryConfig::from_env()?;
+    println!("Scheduler started; interval={interval}s; once={once}");
+    loop {
+        let plans = store.approved_plan_ids()?;
+        let mut worked = false;
+        for plan_id in plans {
+            match execution::run_next(&store, &cfg, &plan_id)? {
+                Some(result) => {
+                    worked = true;
+                    println!("[{}] plan={} node={} status={}", chrono_free_timestamp(), plan_id, result.task_key, result.status);
+                    println!("{}", result.detail);
+                }
+                None => {}
+            }
+        }
+        if once { break; }
+        if !worked { std::thread::sleep(std::time::Duration::from_secs(interval)); }
+    }
+    Ok(())
+}
+
+fn chrono_free_timestamp() -> String {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs().to_string()
 }
 
 fn task_command(args: &[String]) -> Result<()> {
