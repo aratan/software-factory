@@ -104,6 +104,16 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
     if method == "GET" && path == "/health" {
         return json(stream, 200, &serde_json::json!({"ok":true,"service":"software-factory"}));
     }
+    if method == "GET" && path == "/api/v1/projects" {
+        return json(stream, 200, &serde_json::to_value(store.list_projects()?)?);
+    }
+    if method == "GET" && path.starts_with("/api/v1/projects/") && path.ends_with("/memory") {
+        let project_id = path.trim_start_matches("/api/v1/projects/").trim_end_matches("/memory").trim_end_matches('/');
+        if project_id.is_empty() || project_id.contains('/') { return respond(stream, 404, "application/json", r#"{"error":"not found"}"#); }
+        let query = query.split('&').find_map(|part| part.strip_prefix("q=")).unwrap_or("");
+        let rows = store.search_memory(project_id, query, 100)?;
+        return json(stream, 200, &serde_json::json!({"project_id":project_id,"items":rows}));
+    }
     if method == "GET" && path == "/api/projects" {
         return json(stream, 200, &serde_json::to_value(store.list_projects()?)?);
     }
@@ -149,6 +159,16 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
     if method == "POST" {
         if !authorized { return respond(stream, 401, "application/json", r#"{"error":"Bearer token required"}"#); }
         let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
+        if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "projects" && segments[4] == "memory" {
+            let input: serde_json::Value = serde_json::from_slice(&body).context("request body must be JSON")?;
+            let field = |name: &str| input.get(name).and_then(|v| v.as_str()).unwrap_or("").trim();
+            let (kind, key, content, source_ref, confidence) = (field("kind"), field("key"), field("content"), field("source_ref"), field("confidence"));
+            if [kind,key,content,source_ref,confidence].iter().any(|value| value.is_empty()) {
+                return respond(stream, 400, "application/json", r#"{"error":"kind, key, content, source_ref and confidence are required"}"#);
+            }
+            store.save_memory(segments[3], kind, key, content, source_ref, confidence)?;
+            return json(stream, 201, &serde_json::json!({"ok":true,"project_id":segments[3],"kind":kind,"key":key,"confidence":confidence}));
+        }
         if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "projects" && segments[4] == "tasks" {
             let input: serde_json::Value = serde_json::from_slice(&body).context("request body must be JSON")?;
             let title = input.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
@@ -187,6 +207,23 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
             store.retry_plan_task(segments[3], segments[5], "api-operator")?;
             return json(stream, 202, &serde_json::json!({"ok":true,"plan_id":segments[3],"task_key":segments[5],"status":"PENDING"}));
         }
+        if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "plans" && matches!(segments[4], "approve" | "reject") {
+            store.decide_plan(segments[3], segments[4] == "approve", "api-operator")?;
+            return json(stream, 200, &serde_json::json!({"ok":true,"plan_id":segments[3],"decision":segments[4]}));
+        }
+        if segments.len() == 7 && segments[0..2] == ["api", "v1"] && segments[2] == "plans" && segments[4] == "nodes" && matches!(segments[6], "approve" | "reject") {
+            store.decide_plan_task_review(segments[3], segments[5], segments[6] == "approve", "api-operator")?;
+            return json(stream, 200, &serde_json::json!({"ok":true,"plan_id":segments[3],"task_key":segments[5],"decision":segments[6]}));
+        }
+        if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "delivery" && matches!(segments[4], "prepare" | "approve") {
+            if segments[4] == "prepare" {
+                let cfg = FactoryConfig::from_env()?;
+                let report = artifacts::prepare_delivery_report(&store, &cfg, segments[3])?;
+                return json(stream, 200, &serde_json::json!({"ok":true,"report_path":report.to_string_lossy()}));
+            }
+            store.approve_delivery(segments[3], "api-operator")?;
+            return json(stream, 200, &serde_json::json!({"ok":true,"plan_id":segments[3],"decision":"approved"}));
+        }
         if segments.len() == 4 && segments[0] == "api" && segments[1] == "delivery"
             && matches!(segments[3], "prepare" | "approve")
         {
@@ -224,6 +261,8 @@ fn openapi() -> serde_json::Value {
         "paths":{
             "/health":{"get":{"summary":"Health check","responses":{"200":{"description":"Healthy"}}}},
             "/api/projects":{"get":{"summary":"List projects","responses":{"200":{"description":"Projects"}}}},
+            "/api/v1/projects":{"get":{"summary":"List projects","responses":{"200":{"description":"Projects"}}}},
+            "/api/v1/projects/{project_id}/memory":{"get":{"summary":"Search project memory","responses":{"200":{"description":"Memory entries"}}},"post":{"summary":"Store a project memory entry","security":[{"bearerAuth":[]}],"responses":{"201":{"description":"Stored"}}}},
             "/api/tasks":{"get":{"summary":"List tasks","responses":{"200":{"description":"Tasks"}}}},
             "/api/v1/projects/{project_id}/tasks":{"post":{"summary":"Create task","security":[{"bearerAuth":[]}],"parameters":[{"name":"project_id","in":"path","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["title","objective"],"properties":{"title":{"type":"string"},"objective":{"type":"string"}}}}}},"responses":{"201":{"description":"Created"},"401":{"description":"Unauthorized"}}}},
             "/api/v1/tasks/{task_id}/plan":{"post":{"summary":"Generate dependency-aware plan","security":[{"bearerAuth":[]}],"responses":{"201":{"description":"Plan created"}}}},
@@ -231,6 +270,12 @@ fn openapi() -> serde_json::Value {
             "/api/v1/plans/{plan_id}":{"get":{"summary":"Get plan status and nodes","responses":{"200":{"description":"Plan"}}}},
             "/api/v1/plans/{plan_id}/run-next":{"post":{"summary":"Run one eligible plan node","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Node result"}}}},
             "/api/v1/plans/{plan_id}/nodes/{task_key}/retry":{"post":{"summary":"Retry a failed or rejected node","security":[{"bearerAuth":[]}],"responses":{"202":{"description":"Retry queued"}}}},
+            "/api/v1/plans/{plan_id}/approve":{"post":{"summary":"Approve plan","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Approved"}}}},
+            "/api/v1/plans/{plan_id}/reject":{"post":{"summary":"Reject plan","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Rejected"}}}},
+            "/api/v1/plans/{plan_id}/nodes/{task_key}/approve":{"post":{"summary":"Approve reviewed node","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Approved"}}}},
+            "/api/v1/plans/{plan_id}/nodes/{task_key}/reject":{"post":{"summary":"Reject reviewed node","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Rejected"}}}},
+            "/api/v1/delivery/{plan_id}/prepare":{"post":{"summary":"Prepare delivery report","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Prepared"}}}},
+            "/api/v1/delivery/{plan_id}/approve":{"post":{"summary":"Approve delivery","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Approved"}}}},
             "/api/plans/{plan_id}/approve":{"post":{"summary":"Approve plan","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Decision"}}}},
             "/api/plans/{plan_id}/reject":{"post":{"summary":"Reject plan","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Decision"}}}},
             "/api/delivery/{plan_id}/prepare":{"post":{"summary":"Prepare delivery report","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Prepared"}}}},
