@@ -124,7 +124,7 @@ The HTTP server:
 - handles connections concurrently with a hard cap of 32 active connections;
 - limits request header and body sizes;
 - serves a static dashboard, bounded JSON endpoints and an OpenAPI 3.1 document;
-- supports task creation, task/plan reads, plan generation, one-node execution and explicit retry through versioned /api/v1 routes;
+- supports project/task reads, task creation, project-memory search/write, plan generation and reads, one-node execution, explicit retry, approvals and delivery preparation through versioned /api/v1 routes;
 - uses a bearer token for plan, review and delivery approvals;
 - has no cross-origin allowance and sends no-store, nosniff and frame-denial headers;
 - does not expose a route for arbitrary command execution or file writes.
@@ -149,6 +149,7 @@ These actions require the parent task to be COMPLETED, which requires explicit d
 - agent roles/run
 - plan generate/show/approve/reject
 - run next/status/recover/retry
+- scheduler run --once / --interval-secs
 - review run/show/approve/reject
 - memory put/search
 - delivery prepare/approve
