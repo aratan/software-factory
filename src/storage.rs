@@ -704,7 +704,9 @@ impl Store {
 
     pub fn approved_plan_ids(&self) -> Result<Vec<String>> {
         let mut statement = self.connection.prepare(
-            "SELECT id FROM plans WHERE status = 'APPROVED' ORDER BY created_at ASC"
+            "SELECT p.id FROM plans p JOIN tasks t ON t.id=p.task_id
+             WHERE p.status='APPROVED' AND t.status IN ('READY','RUNNING')
+             ORDER BY p.created_at ASC"
         )?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
         let mut ids = Vec::new();
