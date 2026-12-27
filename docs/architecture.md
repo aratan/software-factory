@@ -20,7 +20,7 @@ A local-first software factory controlled by the operator. It accepts a high-lev
 - Eight role prompts over the same local model; they are not eight independent models.
 - SQLite is the durable source of truth for projects, tasks, plans, dependency edges, agent messages, approvals, runs, artifacts, project memory and audit events.
 - Filesystem workspaces hold per-task clones, final delivery clones, reports and project-specific files.
-- Scheduler executes one node per CLI invocation. SQLite claim records prevent a node from being treated as available after it has been claimed.
+- Scheduler supports both one-shot CLI execution and a resident polling loop. SQLite transactional claims prevent a node from being treated as available after it has been claimed. The resident loop dispatches one eligible node per approved plan per pass; reviewer/operator gates remain mandatory.
 - Dashboard binds to loopback only. CLI remains usable without the dashboard.
 
 The model identifier is only the label sent to PolyStrata. The /v1/models endpoint can report available model labels, but it does not prove which checkpoint or LoRA adapters are actively loaded.
@@ -121,8 +121,10 @@ SQLite memory entries include project ID, kind, key, content, source reference, 
 
 The HTTP server:
 - accepts only loopback bind addresses;
+- handles connections concurrently with a hard cap of 32 active connections;
 - limits request header and body sizes;
-- serves a static dashboard and bounded JSON endpoints;
+- serves a static dashboard, bounded JSON endpoints and an OpenAPI 3.1 document;
+- supports task creation, task/plan reads, plan generation, one-node execution and explicit retry through versioned /api/v1 routes;
 - uses a bearer token for plan, review and delivery approvals;
 - has no cross-origin allowance and sends no-store, nosniff and frame-denial headers;
 - does not expose a route for arbitrary command execution or file writes.
@@ -170,7 +172,12 @@ Implemented in the current branch:
 - [x] Structured Reviewer findings and explicit operator review decisions.
 - [x] Interrupted run reconciliation and explicit retry into a fresh workspace.
 - [x] Project memory with provenance/confidence and agent-context integration.
-- [x] Loopback-only local API and dashboard with bearer-token approvals.
+- [x] Loopback-only concurrent local API and dashboard with bearer-token approvals.
+- [x] Versioned API endpoints for task creation, task/plan status, plan generation, node execution and explicit retry.
+- [x] OpenAPI 3.1 document served at /openapi.json.
+- [x] Resident approved-plan scheduler with configurable polling interval.
+- [x] Linux x86_64 release workflow, SHA-256 archive and run.sh launcher.
+- [x] CI on pushes and pull requests for formatting, Clippy and release compilation (without executing the Stage 2 test campaign).
 - [x] Final topological delivery assembly, local commit, report and SHA-256 artifact records.
 - [x] Explicit GitHub branch push and pull request creation after final delivery approval.
 - [x] README and operator workflow documentation updated for workspace-only operation.
@@ -182,8 +189,8 @@ Not part of this design:
 
 Still to finish before Stage 1 can be declared complete:
 - [ ] Final source-level consistency and security review of every active module and CLI path.
-- [ ] Verify all documented commands, API routes, persistence transitions and error paths are wired consistently without running tests.
-- [ ] Packaging/install instructions and final operator runbook.
+- [ ] Complete source-level consistency review of every API/CLI transition and ensure every documented route and command has the intended behavior without running tests.
+- [x] Packaging/install instructions, Linux release workflow, run.sh launcher and operator runbook.
 - [ ] Reconcile the PR description and tracking issue with the workspace-only scope and actual implementation.
 
 These checkboxes describe code presence only. No test campaign or real PolyStrata acceptance run has been performed.
