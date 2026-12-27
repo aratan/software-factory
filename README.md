@@ -34,10 +34,11 @@ export POLYSTRATA_MODEL="swift-qwen4-35b-a3b-iq2"
 ~~~bash
 cargo build --release
 install -Dm755 target/release/software-factory "$HOME/.local/bin/software-factory"
-software-factory --help
+install -Dm755 run.sh "$HOME/.local/bin/software-factory-run"
+software-factory-run --help
 ~~~
 
-Ensure "$HOME/.local/bin" is in PATH. The CLI currently prints its command list when invoked without arguments.
+Ensure "$HOME/.local/bin" is in PATH. The release archive contains the executable and run.sh. From an extracted archive, launch the exact packaged binary with `./run.sh --help` or `./run.sh serve`. The launcher never silently downloads or installs software.
 
 The model value is the identifier sent in the request. It does not prove which checkpoint or LoRA adapters PolyStrata has actually loaded. Use software-factory polystrata status to inspect the server's /v1/models response; verify active adapters in PolyStrata itself.
 
@@ -101,7 +102,7 @@ software-factory github push <plan-id>
 software-factory github pr-create <plan-id> "Implement authentication improvements"
 ~~~
 
-The scheduler persists node claims and run records. Dependencies are not eligible until all predecessor nodes are REVIEWED. Their reviewed file changes are carried into downstream workspaces. When assembling the final delivery, downstream changes may supersede ancestor changes; conflicting edits from unrelated branches are rejected instead of silently overwritten.
+The scheduler persists node claims and run records. Run one scheduling pass with `software-factory scheduler run --once`, or keep a resident dispatcher running with `software-factory scheduler run --interval-secs 5`. It dispatches at most one dependency-ready node per approved plan per pass. It does not bypass reviewer or operator gates. Dependencies are not eligible until all predecessor nodes are REVIEWED. Their reviewed file changes are carried into downstream workspaces. When assembling the final delivery, downstream changes may supersede ancestor changes; conflicting edits from unrelated branches are rejected instead of silently overwritten.
 
 If the process stops while a node is running:
 
@@ -138,12 +139,23 @@ Open the dashboard URL printed by the process. Read-only views show projects, ta
 Read-only endpoints:
 
 - GET /health
+- GET /openapi.json — OpenAPI 3.1 document
 - GET /api/projects
 - GET /api/tasks
 - GET /api/pending
 - GET /api/plans/<plan-id>
+- GET /api/v1/tasks/<task-id>
+- GET /api/v1/plans/<plan-id> — plan status and node rows
 
-Approval endpoints require Authorization: Bearer <token>.
+Versioned workflow endpoints (all mutations require Authorization: Bearer <token>):
+
+- POST /api/v1/projects/<project-id>/tasks — JSON body: { "title": "...", "objective": "..." }
+- POST /api/v1/tasks/<task-id>/plan — generate and persist a dependency-aware plan through PolyStrata
+- POST /api/v1/plans/<plan-id>/run-next — execute one dependency-ready node
+- POST /api/v1/plans/<plan-id>/nodes/<task-key>/retry — explicitly queue a retry
+- Existing approval routes: POST /api/plans/<plan-id>/approve|reject, POST /api/plans/<plan-id>/nodes/<task-key>/approve|reject, and POST /api/delivery/<plan-id>/prepare|approve
+
+The server handles requests concurrently with a 32-connection cap, bounded request sizes and loopback-only binding. Long-running planning/execution requests occupy one connection while they run; use the CLI scheduler for continuous dispatch. The dashboard remains a lightweight operator view, not a replacement for the CLI's complete review and GitHub workflows.
 
 ## Agent roles
 
@@ -181,3 +193,13 @@ The delivery commit is local to the workspace until the operator explicitly push
 **Stage 2 — verification:** freeze feature scope, then run unit, integration, end-to-end, security, resilience, concurrency, recovery, actual PolyStrata/Qwen and disposable-project acceptance checks. No Stage 2 test campaign has been run as part of this implementation work.
 
 A generated delivery report records review evidence and explicitly states that no tests were run. Review approval is not proof that generated code works.
+
+
+## Linux release
+
+Push a version tag such as `v0.2.1` to trigger the Linux x86_64 release workflow. It publishes a tar.gz containing the release binary, run.sh and README, plus SHA256SUMS. CI runs formatting, Clippy and a release build on pushes and pull requests; it deliberately does not execute the Stage 2 test campaign.
+
+```bash
+git tag v0.2.1
+git push origin v0.2.1
+```
