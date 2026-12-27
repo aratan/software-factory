@@ -177,6 +177,13 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
             let task = store.create_task(segments[3], title, objective)?;
             return json(stream, 201, &serde_json::to_value(task)?);
         }
+        if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "tasks" && segments[4] == "transition" {
+            let input: serde_json::Value = serde_json::from_slice(&body).context("request body must be JSON")?;
+            let status = input.get("status").and_then(|v| v.as_str()).unwrap_or("").to_ascii_uppercase();
+            let next = TaskStatus::parse(&status).context("unknown task status")?;
+            let task = store.transition_task(segments[3], next, "api-operator")?;
+            return json(stream, 200, &serde_json::json!({"ok":true,"task_id":task.id,"status":task.status.as_str()}));
+        }
         if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "tasks" && segments[4] == "plan" {
             let task = store.get_task(segments[3])?.context("task not found")?;
             if task.status == TaskStatus::Requested {
@@ -265,6 +272,7 @@ fn openapi() -> serde_json::Value {
             "/api/v1/projects/{project_id}/memory":{"get":{"summary":"Search project memory","responses":{"200":{"description":"Memory entries"}}},"post":{"summary":"Store a project memory entry","security":[{"bearerAuth":[]}],"responses":{"201":{"description":"Stored"}}}},
             "/api/tasks":{"get":{"summary":"List tasks","responses":{"200":{"description":"Tasks"}}}},
             "/api/v1/projects/{project_id}/tasks":{"post":{"summary":"Create task","security":[{"bearerAuth":[]}],"parameters":[{"name":"project_id","in":"path","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["title","objective"],"properties":{"title":{"type":"string"},"objective":{"type":"string"}}}}}},"responses":{"201":{"description":"Created"},"401":{"description":"Unauthorized"}}}},
+            "/api/v1/tasks/{task_id}/transition":{"post":{"summary":"Pause, resume or cancel a task through guarded lifecycle transitions","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Transitioned"}}}},
             "/api/v1/tasks/{task_id}/plan":{"post":{"summary":"Generate dependency-aware plan","security":[{"bearerAuth":[]}],"responses":{"201":{"description":"Plan created"}}}},
             "/api/v1/tasks/{task_id}":{"get":{"summary":"Get task","responses":{"200":{"description":"Task"}}}},
             "/api/v1/plans/{plan_id}":{"get":{"summary":"Get plan status and nodes","responses":{"200":{"description":"Plan"}}}},
