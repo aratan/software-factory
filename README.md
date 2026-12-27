@@ -152,6 +152,8 @@ Read-only endpoints:
 - GET /api/v1/projects
 - GET /api/v1/projects/<project-id>/memory?q=<term>
 - GET /api/v1/tasks/<task-id>
+- GET /api/v1/tasks/<task-id>/messages — persisted agent responses
+- GET /api/v1/tasks/<task-id>/events — audit trail
 - GET /api/v1/plans/<plan-id> — plan status and node rows
 
 Versioned workflow endpoints (all mutations require Authorization: Bearer <token>):
