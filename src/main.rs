@@ -500,7 +500,8 @@ fn scheduler_command(args: &[String]) -> Result<()> {
     }
     let store = open_store()?;
     let cfg = FactoryConfig::from_env()?;
-    println!("Scheduler started; interval={interval}s; once={once}");
+    let recovered = store.recover_interrupted_runs(false)?;
+    println!("Scheduler started; interval={interval}s; once={once}; stale_runs_recovered={recovered}");
     loop {
         let plans = store.approved_plan_ids()?;
         let mut worked = false;
