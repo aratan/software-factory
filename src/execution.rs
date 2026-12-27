@@ -133,7 +133,7 @@ fn prepare_node(
     )?;
     let serialized = serde_json::to_string_pretty(&result.output)?;
     store.save_agent_message(&parent.id, "developer", &result.model, &serialized)?;
-    if result.output.files.is_empty() || result.output.files.len() > 8 {
+    if result.output.files.is_empty() || result.output.files.len() > crate::patch::MAX_FILES {
         bail!("developer output must contain between 1 and 8 files");
     }
     let mut seen = std::collections::HashSet::new();
