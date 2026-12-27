@@ -82,6 +82,11 @@ software-factory plan approve <plan-id>
 software-factory run next <plan-id>
 software-factory run status <plan-id>
 
+# Pause, resume or cancel the parent task using guarded transitions.
+software-factory task transition <task-id> PAUSED
+software-factory task transition <task-id> RUNNING
+software-factory task transition <task-id> CANCELLED
+
 # 4. Independently review each PATCH_READY node.
 software-factory review run <plan-id> <task-key>
 software-factory review show <plan-id> <task-key>
@@ -152,6 +157,7 @@ Read-only endpoints:
 Versioned workflow endpoints (all mutations require Authorization: Bearer <token>):
 
 - POST /api/v1/projects/<project-id>/tasks — JSON body: { "title": "...", "objective": "..." }
+- POST /api/v1/tasks/<task-id>/transition — guarded PAUSED/RUNNING/CANCELLED lifecycle transitions (JSON body: { "status": "PAUSED" })
 - POST /api/v1/tasks/<task-id>/plan — generate and persist a dependency-aware plan through PolyStrata
 - POST /api/v1/plans/<plan-id>/run-next — execute one dependency-ready node
 - POST /api/v1/plans/<plan-id>/nodes/<task-key>/retry — explicitly queue a retry
