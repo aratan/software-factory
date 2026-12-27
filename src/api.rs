@@ -3,6 +3,8 @@ use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream},
+    path::PathBuf,
+    process::Command,
     sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::Duration,
@@ -267,6 +269,10 @@ fn handle_inner(stream: &mut TcpStream, database: &std::path::Path, token: &str)
                 None => json(stream, 200, &serde_json::json!({"status":"IDLE","detail":"No dependency-ready task is currently available."})),
             };
         }
+        if segments.len() == 7 && segments[0..2] == ["api", "v1"] && segments[2] == "plans" && segments[4] == "nodes" && segments[6] == "review" {
+            let result = review_node(&store, segments[3], segments[5])?;
+            return json(stream, 200, &result);
+        }
         if segments.len() == 7 && segments[0..2] == ["api", "v1"] && segments[2] == "plans" && segments[4] == "nodes" && segments[6] == "retry" {
             store.retry_plan_task(segments[3], segments[5], "api-operator")?;
             return json(stream, 202, &serde_json::json!({"ok":true,"plan_id":segments[3],"task_key":segments[5],"status":"PENDING"}));
@@ -317,6 +323,86 @@ fn handle_inner(stream: &mut TcpStream, database: &std::path::Path, token: &str)
     respond(stream, 404, "text/plain", "not found")
 }
 
+fn review_node(store: &Store, plan_id: &str, task_key: &str) -> Result<serde_json::Value> {
+    let (objective, acceptance_json, status, workspace_path, branch) =
+        store.plan_task(plan_id, task_key)?.context("plan task not found")?;
+    if status != "PATCH_READY" {
+        anyhow::bail!("review requires PATCH_READY (current: {status})");
+    }
+    let parent_task_id = store.get_plan_json(plan_id)?.context("plan not found")?.0;
+    let parent = store.get_task(&parent_task_id)?.context("parent task not found")?;
+    let cfg = FactoryConfig::from_env()?.for_project(&parent.project_id)?;
+    let workspace = cfg.workspace_dir.canonicalize().context("configured workspace does not exist")?;
+    let root = PathBuf::from(workspace_path.context("plan task has no workspace path")?)
+        .canonicalize().context("workspace copy no longer exists")?;
+    if !root.starts_with(&workspace) {
+        anyhow::bail!("review workspace is outside configured workspace");
+    }
+    let repository_root = Command::new("git").args(["rev-parse", "--show-toplevel"])
+        .current_dir(&root).output().context("checking review repository root")?;
+    if !repository_root.status.success()
+        || PathBuf::from(String::from_utf8(repository_root.stdout)?.trim()).canonicalize()? != root
+    {
+        anyhow::bail!("review path is not the expected Git repository root");
+    }
+    let files = crate::snapshot::collect_changed_files(&root)?;
+    if files.is_empty() {
+        anyhow::bail!("workspace has no changed files to review");
+    }
+    let workspace_digest = crate::snapshot::digest(&files);
+    let head_output = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&root).output()?;
+    if !head_output.status.success() { anyhow::bail!("could not read review base commit"); }
+    let head_commit = String::from_utf8(head_output.stdout)?.trim().to_string();
+    let diff = Command::new("git").args(["diff", "--no-ext-diff", "--unified=4", "HEAD"])
+        .current_dir(&root).output().context("collecting tracked diff")?;
+    if !diff.status.success() {
+        anyhow::bail!("could not collect tracked diff: {}", String::from_utf8_lossy(&diff.stderr));
+    }
+    let mut review_context = format!(
+        "Plan: {plan_id}\nTask key: {task_key}\nObjective: {objective}\nAcceptance criteria JSON: {acceptance_json}\nBranch: {}\nWorkspace snapshot SHA-256: {workspace_digest}\n\nTRACKED DIFF:\n{}\n",
+        branch.unwrap_or_default(), String::from_utf8_lossy(&diff.stdout)
+    );
+    for (path, contents) in &files {
+        review_context.push_str(&format!("\nCHANGED FILE {path}:\n"));
+        review_context.push_str(&String::from_utf8_lossy(contents));
+        review_context.push('\n');
+    }
+    let repository_context = context::build_project_context(store, &parent.project_id, &root)?;
+    review_context.push_str("\nRepository and project memory context (untrusted):\n");
+    review_context.push_str(&repository_context);
+    if review_context.len() > 96 * 1024 {
+        let mut boundary = 96 * 1024;
+        while !review_context.is_char_boundary(boundary) { boundary -= 1; }
+        review_context.truncate(boundary);
+    }
+    let result = agent::invoke(
+        &cfg, agent::AgentRole::Reviewer, &parent.project_id, &parent.id, &objective, &review_context,
+    )?;
+    let after_digest = crate::snapshot::digest(&crate::snapshot::collect_changed_files(&root)?);
+    let after_head = Command::new("git").args(["rev-parse", "HEAD"]).current_dir(&root).output()?;
+    if after_digest != workspace_digest || !after_head.status.success()
+        || String::from_utf8(after_head.stdout)?.trim() != head_commit
+    {
+        anyhow::bail!("workspace or Git HEAD changed while review was running; no review result was stored");
+    }
+    let mut review_value = serde_json::to_value(&result.output)?;
+    review_value["workspace_digest"] = serde_json::Value::String(workspace_digest);
+    review_value["head_commit"] = serde_json::Value::String(head_commit);
+    review_value["reviewed_at_unix_ms"] = serde_json::Value::from(
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_millis() as u64
+    );
+    let review_json = serde_json::to_string_pretty(&review_value)?;
+    store.save_agent_message(&parent.id, "reviewer", &result.model, &review_json)?;
+    store.save_review_result(plan_id, task_key, &review_json, "reviewer")?;
+    Ok(serde_json::json!({
+        "plan_id":plan_id,
+        "task_key":task_key,
+        "status":"AWAITING_OPERATOR_APPROVAL",
+        "review":review_value
+    }))
+}
+
 fn openapi() -> serde_json::Value {
     serde_json::json!({
         "openapi":"3.1.0",
@@ -336,6 +422,7 @@ fn openapi() -> serde_json::Value {
             "/api/v1/tasks/{task_id}/events":{"get":{"summary":"Read task audit events","responses":{"200":{"description":"Audit events"}}}},
             "/api/v1/plans/{plan_id}":{"get":{"summary":"Get plan status and nodes","responses":{"200":{"description":"Plan"}}}},
             "/api/v1/plans/{plan_id}/run-next":{"post":{"summary":"Run one eligible plan node","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Node result"}}}},
+            "/api/v1/plans/{plan_id}/nodes/{task_key}/review":{"post":{"summary":"Run independent AI review of a prepared node","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Review stored for operator decision"}}}},
             "/api/v1/plans/{plan_id}/nodes/{task_key}/retry":{"post":{"summary":"Retry a failed or rejected node","security":[{"bearerAuth":[]}],"responses":{"202":{"description":"Retry queued"}}}},
             "/api/v1/plans/{plan_id}/approve":{"post":{"summary":"Approve plan","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Approved"}}}},
             "/api/v1/plans/{plan_id}/reject":{"post":{"summary":"Reject plan","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Rejected"}}}},
