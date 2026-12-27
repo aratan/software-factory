@@ -2,6 +2,7 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path};
 
+#[allow(dead_code)] // Used by the legacy, intentionally disconnected runner.
 pub const MAX_FILES: usize = 8;
 pub const MAX_FILE_BYTES: usize = 512 * 1024;
 
@@ -10,12 +11,14 @@ pub struct FileChange {
     pub path: String,
     pub content: String,
 }
+#[allow(dead_code)] // Kept for the legacy, intentionally disconnected runner.
 #[derive(Debug, Deserialize)]
 struct ModelPatch {
     files: Vec<FileChange>,
 }
 
 /// The model must return one JSON object: {"files":[{"path":"...","content":"..."}]}.
+#[allow(dead_code)] // Kept for the legacy, intentionally disconnected runner.
 pub fn parse_patch(raw: &str) -> Result<Vec<FileChange>> {
     let value = raw.trim();
     let json = if let Some(start) = value.find('{') {
