@@ -185,18 +185,31 @@ fn handle_inner(stream: &mut TcpStream, database: &std::path::Path, token: &str)
             let title = input.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
             let objective = input.get("objective").and_then(|v| v.as_str()).unwrap_or("").trim();
             if title.is_empty() || objective.is_empty() { return respond(stream, 400, "application/json", r#"{"error":"title and objective are required"}"#); }
+            if store.get_project(segments[3])?.is_none() {
+                return respond(stream, 404, "application/json", r#"{"error":"project not found"}"#);
+            }
             let task = store.create_task(segments[3], title, objective)?;
             return json(stream, 201, &serde_json::to_value(task)?);
         }
         if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "tasks" && segments[4] == "transition" {
             let input: serde_json::Value = serde_json::from_slice(&body).context("request body must be JSON")?;
             let status = input.get("status").and_then(|v| v.as_str()).unwrap_or("").to_ascii_uppercase();
-            let next = TaskStatus::parse(&status).context("unknown task status")?;
+            let Some(next) = TaskStatus::parse(&status) else {
+                return respond(stream, 400, "application/json", r#"{"error":"unknown task status"}"#);
+            };
+            let Some(current) = store.get_task(segments[3])? else {
+                return respond(stream, 404, "application/json", r#"{"error":"task not found"}"#);
+            };
+            if !current.status.can_transition_to(next) {
+                return respond(stream, 409, "application/json", r#"{"error":"invalid task state transition"}"#);
+            }
             let task = store.transition_task(segments[3], next, "api-operator")?;
             return json(stream, 200, &serde_json::json!({"ok":true,"task_id":task.id,"status":task.status.as_str()}));
         }
         if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "tasks" && segments[4] == "plan" {
-            let task = store.get_task(segments[3])?.context("task not found")?;
+            let Some(task) = store.get_task(segments[3])? else {
+                return respond(stream, 404, "application/json", r#"{"error":"task not found"}"#);
+            };
             if task.status == TaskStatus::Requested {
                 store.transition_task(&task.id, TaskStatus::Analyzing, "api-operator")?;
             } else if !matches!(task.status, TaskStatus::Analyzing | TaskStatus::Planned) {
