@@ -451,7 +451,7 @@ fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &str) 
         _ => "Error",
     };
     write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\nConnection: close\r\n\r\n{}",
-        body.as_bytes().len(), body)?;
+        body.len(), body)?;
     stream.flush()?;
     Ok(())
 }
