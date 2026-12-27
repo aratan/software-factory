@@ -209,9 +209,9 @@ A generated delivery report records review evidence and explicitly states that n
 
 ## Linux release
 
-Push a version tag such as `v0.2.1` to trigger the Linux x86_64 release workflow. It publishes a tar.gz containing the release binary, run.sh and README, plus SHA256SUMS. CI runs formatting, Clippy and a release build on pushes and pull requests; it deliberately does not execute the Stage 2 test campaign.
+Push a version tag such as `v0.2.0` to trigger the Linux x86_64 release workflow. It publishes a tar.gz containing the release binary, run.sh and README, plus SHA256SUMS. CI runs formatting, Clippy and a release build on pushes and pull requests; it deliberately does not execute the Stage 2 test campaign.
 
 ```bash
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.2.0
+git push origin v0.2.0
 ```
