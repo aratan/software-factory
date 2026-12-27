@@ -38,7 +38,7 @@ install -Dm755 run.sh "$HOME/.local/bin/software-factory-run"
 software-factory-run --help
 ~~~
 
-Ensure "$HOME/.local/bin" is in PATH. The release archive contains the executable and run.sh. From an extracted archive, launch the exact packaged binary with `./run.sh --help` or `./run.sh serve`. The launcher never silently downloads or installs software.
+Ensure "$HOME/.local/bin" is in PATH. The release archive contains the executable and run.sh. From an extracted archive, launch the exact packaged binary with `bash run.sh --help` or `bash run.sh serve`. The launcher never silently downloads or installs software.
 
 The model value is the identifier sent in the request. It does not prove which checkpoint or LoRA adapters PolyStrata has actually loaded. Use software-factory polystrata status to inspect the server's /v1/models response; verify active adapters in PolyStrata itself.
 
