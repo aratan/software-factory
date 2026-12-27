@@ -3,14 +3,18 @@ use std::{
     env,
     io::{BufRead, BufReader, Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream},
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
     time::Duration,
 };
 use uuid::Uuid;
 
-use crate::{artifacts, config::FactoryConfig, storage::Store};
+use crate::{artifacts, config::FactoryConfig, storage::Store, agent, context, domain::TaskStatus, execution};
 
 const MAX_HEADERS: usize = 16 * 1024;
 const MAX_BODY: usize = 64 * 1024;
+const MAX_CONNECTIONS: usize = 32;
+static ACTIVE_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
 pub fn serve(database: &std::path::Path, address: &str) -> Result<()> {
     let socket: SocketAddr = address.parse().context("invalid API bind address")?;
@@ -32,11 +36,21 @@ pub fn serve(database: &std::path::Path, address: &str) -> Result<()> {
     for incoming in listener.incoming() {
         match incoming {
             Ok(mut stream) => {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-                let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
-                if let Err(error) = handle(&mut stream, database, &token) {
-                    eprintln!("[api] {error:#}");
+                if ACTIVE_CONNECTIONS.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+                    ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+                    let _ = respond(&mut stream, 503, "application/json", r#"{"error":"connection limit reached"}"#);
+                    continue;
                 }
+                let database = database.to_path_buf();
+                let token = token.clone();
+                thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+                    if let Err(error) = handle(&mut stream, &database, &token) {
+                        eprintln!("[api] {error:#}");
+                    }
+                    ACTIVE_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
+                });
             }
             Err(error) => eprintln!("[api] accept failed: {error}"),
         }
@@ -84,6 +98,9 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
     if method == "GET" && path == "/" {
         return respond(stream, 200, "text/html; charset=utf-8", DASHBOARD);
     }
+    if method == "GET" && path == "/openapi.json" {
+        return json(stream, 200, &openapi());
+    }
     if method == "GET" && path == "/health" {
         return json(stream, 200, &serde_json::json!({"ok":true,"service":"software-factory"}));
     }
@@ -106,6 +123,22 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
         }).collect::<Vec<_>>();
         return json(stream, 200, &serde_json::json!({"plans":plans,"reviews":reviews,"deliveries":deliveries}));
     }
+    if method == "GET" && path.starts_with("/api/v1/tasks/") {
+        let id = path.trim_start_matches("/api/v1/tasks/");
+        if id.contains('/') || id.is_empty() { return respond(stream, 404, "application/json", r#"{"error":"not found"}"#); }
+        return match store.get_task(id)? {
+            Some(task) => json(stream, 200, &serde_json::to_value(task)?),
+            None => respond(stream, 404, "application/json", r#"{"error":"task not found"}"#),
+        };
+    }
+    if method == "GET" && path.starts_with("/api/v1/plans/") {
+        let id = path.trim_start_matches("/api/v1/plans/");
+        if id.contains('/') || id.is_empty() { return respond(stream, 404, "application/json", r#"{"error":"not found"}"#); }
+        let rows = store.list_plan_tasks(id)?;
+        if rows.is_empty() { return respond(stream, 404, "application/json", r#"{"error":"plan not found"}"#); }
+        let plan = store.get_plan_json(id)?;
+        return json(stream, 200, &serde_json::json!({"id":id,"task_id":plan.as_ref().map(|p| p.0.as_str()),"status":plan.as_ref().map(|p| p.2.as_str()),"nodes":rows}));
+    }
     if method == "GET" && path.starts_with("/api/plans/") {
         let id = path.trim_start_matches("/api/plans/");
         if id.contains('/') || id.is_empty() { return respond(stream, 404, "text/plain", "not found"); }
@@ -116,6 +149,42 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
     if method == "POST" {
         if !authorized { return respond(stream, 401, "application/json", r#"{"error":"Bearer token required"}"#); }
         let segments = path.trim_matches('/').split('/').collect::<Vec<_>>();
+        if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "projects" && segments[4] == "tasks" {
+            let input: serde_json::Value = serde_json::from_slice(&body).context("request body must be JSON")?;
+            let title = input.get("title").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let objective = input.get("objective").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if title.is_empty() || objective.is_empty() { return respond(stream, 400, "application/json", r#"{"error":"title and objective are required"}"#); }
+            let task = store.create_task(segments[3], title, objective)?;
+            return json(stream, 201, &serde_json::to_value(task)?);
+        }
+        if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "tasks" && segments[4] == "plan" {
+            let task = store.get_task(segments[3])?.context("task not found")?;
+            if task.status == TaskStatus::Requested {
+                store.transition_task(&task.id, TaskStatus::Analyzing, "api-operator")?;
+            } else if !matches!(task.status, TaskStatus::Analyzing | TaskStatus::Planned) {
+                return respond(stream, 409, "application/json", r#"{"error":"task status does not permit planning"}"#);
+            }
+            let cfg = FactoryConfig::from_env()?.for_project(&task.project_id)?;
+            let project_context = context::build_project_context(&store, &task.project_id, &cfg.repo_dir)?;
+            let result = agent::invoke(&cfg, agent::AgentRole::Planner, &task.project_id, &task.id, &task.objective, &project_context)?;
+            let content = serde_json::to_string_pretty(&result.output)?;
+            store.save_agent_message(&task.id, "planner", &result.model, &content)?;
+            let plan_id = store.save_plan(&task.id, &content, &result.output.tasks)?;
+            store.transition_task(&task.id, TaskStatus::Planned, "planner")?;
+            store.transition_task(&task.id, TaskStatus::AwaitingPlanApproval, "workflow")?;
+            return json(stream, 201, &serde_json::json!({"plan_id":plan_id,"task_id":task.id,"status":"AWAITING_PLAN_APPROVAL","node_count":result.output.tasks.len()}));
+        }
+        if segments.len() == 5 && segments[0..2] == ["api", "v1"] && segments[2] == "plans" && segments[4] == "run-next" {
+            let cfg = FactoryConfig::from_env()?;
+            return match execution::run_next(&store, &cfg, segments[3])? {
+                Some(result) => json(stream, 200, &serde_json::json!({"task_key":result.task_key,"status":result.status,"branch":result.branch,"workspace":result.worktree.map(|p|p.to_string_lossy().to_string()),"detail":result.detail})),
+                None => json(stream, 200, &serde_json::json!({"status":"IDLE","detail":"No dependency-ready task is currently available."})),
+            };
+        }
+        if segments.len() == 7 && segments[0..2] == ["api", "v1"] && segments[2] == "plans" && segments[4] == "nodes" && segments[6] == "retry" {
+            store.retry_plan_task(segments[3], segments[5], "api-operator")?;
+            return json(stream, 202, &serde_json::json!({"ok":true,"plan_id":segments[3],"task_key":segments[5],"status":"PENDING"}));
+        }
         if segments.len() == 4 && segments[0] == "api" && segments[1] == "delivery"
             && matches!(segments[3], "prepare" | "approve")
         {
@@ -143,6 +212,30 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
         }
     }
     respond(stream, 404, "text/plain", "not found")
+}
+
+fn openapi() -> serde_json::Value {
+    serde_json::json!({
+        "openapi":"3.1.0",
+        "info":{"title":"Software Factory API","version":"0.2.0","description":"Loopback-only local operator API. Mutations require a bearer token. No generated shell commands are executed."},
+        "servers":[{"url":"http://127.0.0.1:8787"}],
+        "paths":{
+            "/health":{"get":{"summary":"Health check","responses":{"200":{"description":"Healthy"}}}},
+            "/api/projects":{"get":{"summary":"List projects","responses":{"200":{"description":"Projects"}}}},
+            "/api/tasks":{"get":{"summary":"List tasks","responses":{"200":{"description":"Tasks"}}}},
+            "/api/v1/projects/{project_id}/tasks":{"post":{"summary":"Create task","security":[{"bearerAuth":[]}],"parameters":[{"name":"project_id","in":"path","required":true,"schema":{"type":"string"}}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["title","objective"],"properties":{"title":{"type":"string"},"objective":{"type":"string"}}}}}},"responses":{"201":{"description":"Created"},"401":{"description":"Unauthorized"}}}},
+            "/api/v1/tasks/{task_id}/plan":{"post":{"summary":"Generate dependency-aware plan","security":[{"bearerAuth":[]}],"responses":{"201":{"description":"Plan created"}}}},
+            "/api/v1/tasks/{task_id}":{"get":{"summary":"Get task","responses":{"200":{"description":"Task"}}}},
+            "/api/v1/plans/{plan_id}":{"get":{"summary":"Get plan status and nodes","responses":{"200":{"description":"Plan"}}}},
+            "/api/v1/plans/{plan_id}/run-next":{"post":{"summary":"Run one eligible plan node","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Node result"}}}},
+            "/api/v1/plans/{plan_id}/nodes/{task_key}/retry":{"post":{"summary":"Retry a failed or rejected node","security":[{"bearerAuth":[]}],"responses":{"202":{"description":"Retry queued"}}}},
+            "/api/plans/{plan_id}/approve":{"post":{"summary":"Approve plan","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Decision"}}}},
+            "/api/plans/{plan_id}/reject":{"post":{"summary":"Reject plan","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Decision"}}}},
+            "/api/delivery/{plan_id}/prepare":{"post":{"summary":"Prepare delivery report","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Prepared"}}}},
+            "/api/delivery/{plan_id}/approve":{"post":{"summary":"Approve delivery","security":[{"bearerAuth":[]}],"responses":{"200":{"description":"Approved"}}}}
+        },
+        "components":{"securitySchemes":{"bearerAuth":{"type":"http","scheme":"bearer"}}}
+    })
 }
 
 fn json(stream: &mut TcpStream, status: u16, value: &serde_json::Value) -> Result<()> {
