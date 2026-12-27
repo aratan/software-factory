@@ -702,6 +702,28 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
     }
 
+    pub fn list_task_messages(&self, task_id: &str, limit: usize) -> Result<Vec<(String, String, String, i64)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT role,model,content,created_at FROM agent_messages
+             WHERE task_id=?1 ORDER BY created_at DESC LIMIT ?2"
+        )?;
+        let rows = statement.query_map(params![task_id, limit.clamp(1, 200) as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn list_task_events(&self, task_id: &str, limit: usize) -> Result<Vec<(i64, String, String, String, i64)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id,event,actor,payload_json,created_at FROM audit_events
+             WHERE task_id=?1 ORDER BY id DESC LIMIT ?2"
+        )?;
+        let rows = statement.query_map(params![task_id, limit.clamp(1, 500) as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     pub fn approved_plan_ids(&self) -> Result<Vec<String>> {
         let mut statement = self.connection.prepare(
             "SELECT p.id FROM plans p JOIN tasks t ON t.id=p.task_id
