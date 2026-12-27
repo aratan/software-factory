@@ -5,12 +5,12 @@ use uuid::Uuid;
 
 use crate::{agent::PlannedTask, domain::{Project, Task, TaskStatus}, planning};
 
-type PlanTaskRecord = (String, String, String, Option<String>, Option<String>);
-type ReviewedPlanTaskRecord = (String, String, String, String);
-type MemoryRecord = (String, String, String, String, String);
-type PendingPlanRecord = (String, String, String);
-type TaskMessageRecord = (String, String, String, i64);
-type TaskAuditRecord = (i64, String, String, String, i64);
+pub type PlanTaskRecord = (String, String, String, Option<String>, Option<String>);
+pub type ReviewedPlanTaskRecord = (String, String, String, String);
+pub type MemoryRecord = (String, String, String, String, String);
+pub type PendingPlanRecord = (String, String, String);
+pub type TaskMessageRecord = (String, String, String, i64);
+pub type TaskAuditRecord = (i64, String, String, String, i64);
 
 pub struct Store {
     connection: Connection,
