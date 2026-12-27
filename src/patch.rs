@@ -5,7 +5,7 @@ use std::path::{Component, Path};
 pub const MAX_FILES: usize = 8;
 pub const MAX_FILE_BYTES: usize = 512 * 1024;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FileChange {
     pub path: String,
     pub content: String,
