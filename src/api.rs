@@ -170,7 +170,9 @@ fn handle(stream: &mut TcpStream, database: &std::path::Path, token: &str) -> Re
             let content = serde_json::to_string_pretty(&result.output)?;
             store.save_agent_message(&task.id, "planner", &result.model, &content)?;
             let plan_id = store.save_plan(&task.id, &content, &result.output.tasks)?;
-            store.transition_task(&task.id, TaskStatus::Planned, "planner")?;
+            if task.status != TaskStatus::Planned {
+                store.transition_task(&task.id, TaskStatus::Planned, "planner")?;
+            }
             store.transition_task(&task.id, TaskStatus::AwaitingPlanApproval, "workflow")?;
             return json(stream, 201, &serde_json::json!({"plan_id":plan_id,"task_id":task.id,"status":"AWAITING_PLAN_APPROVAL","node_count":result.output.tasks.len()}));
         }
@@ -244,8 +246,9 @@ fn json(stream: &mut TcpStream, status: u16, value: &serde_json::Value) -> Resul
 
 fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &str) -> Result<()> {
     let reason = match status {
-        200 => "OK", 401 => "Unauthorized", 404 => "Not Found",
-        413 => "Payload Too Large", 414 => "URI Too Long", 431 => "Request Header Fields Too Large",
+        200 => "OK", 201 => "Created", 202 => "Accepted", 400 => "Bad Request",
+        401 => "Unauthorized", 404 => "Not Found", 409 => "Conflict", 413 => "Payload Too Large",
+        414 => "URI Too Long", 431 => "Request Header Fields Too Large", 503 => "Service Unavailable",
         _ => "Error",
     };
     write!(stream, "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'\r\nPermissions-Policy: camera=(), microphone=(), geolocation=()\r\nConnection: close\r\n\r\n{}",
