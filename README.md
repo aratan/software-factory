@@ -144,6 +144,8 @@ Read-only endpoints:
 - GET /api/tasks
 - GET /api/pending
 - GET /api/plans/<plan-id>
+- GET /api/v1/projects
+- GET /api/v1/projects/<project-id>/memory?q=<term>
 - GET /api/v1/tasks/<task-id>
 - GET /api/v1/plans/<plan-id> — plan status and node rows
 
@@ -153,7 +155,11 @@ Versioned workflow endpoints (all mutations require Authorization: Bearer <token
 - POST /api/v1/tasks/<task-id>/plan — generate and persist a dependency-aware plan through PolyStrata
 - POST /api/v1/plans/<plan-id>/run-next — execute one dependency-ready node
 - POST /api/v1/plans/<plan-id>/nodes/<task-key>/retry — explicitly queue a retry
-- Existing approval routes: POST /api/plans/<plan-id>/approve|reject, POST /api/plans/<plan-id>/nodes/<task-key>/approve|reject, and POST /api/delivery/<plan-id>/prepare|approve
+- POST /api/v1/projects/<project-id>/memory — store a project-scoped memory entry
+- POST /api/v1/plans/<plan-id>/approve|reject — decide on a plan
+- POST /api/v1/plans/<plan-id>/nodes/<task-key>/approve|reject — decide on an existing review
+- POST /api/v1/delivery/<plan-id>/prepare|approve — prepare and approve a delivery
+- Existing compatibility approval routes: POST /api/plans/<plan-id>/approve|reject, POST /api/plans/<plan-id>/nodes/<task-key>/approve|reject, and POST /api/delivery/<plan-id>/prepare|approve
 
 The server handles requests concurrently with a 32-connection cap, bounded request sizes and loopback-only binding. Long-running planning/execution requests occupy one connection while they run; use the CLI scheduler for continuous dispatch. The dashboard remains a lightweight operator view, not a replacement for the CLI's complete review and GitHub workflows.
 
