@@ -379,6 +379,14 @@ impl Store {
 
     pub fn claim_next_plan_task(&self, plan_id: &str) -> Result<Option<(String, String, String)>> {
         let tx = self.connection.unchecked_transaction()?;
+        let (task_id, parent_status): (String, String) = tx.query_row(
+            "SELECT p.task_id,t.status FROM plans p JOIN tasks t ON t.id=p.task_id WHERE p.id=?1",
+            [plan_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.context("plan not found")?;
+        if !matches!(parent_status.as_str(), "READY" | "RUNNING") {
+            bail!("parent task is not runnable (status: {parent_status})");
+        }
         let candidate: Option<(String,String)> = tx.query_row(
             "SELECT pt.task_key,pt.objective FROM plan_tasks pt
              WHERE pt.plan_id=?1 AND pt.status='PENDING'
@@ -397,7 +405,6 @@ impl Store {
             params![plan_id,key],
         )?;
         if changed != 1 { bail!("plan task was claimed concurrently"); }
-        let task_id: String = tx.query_row("SELECT task_id FROM plans WHERE id=?1", [plan_id], |row| row.get(0))?;
         let now = now_ms();
         let parent_changed = tx.execute(
             "UPDATE tasks SET status='RUNNING',updated_at=?1 WHERE id=?2 AND status='READY'",
