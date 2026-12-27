@@ -506,13 +506,16 @@ fn scheduler_command(args: &[String]) -> Result<()> {
         let plans = store.approved_plan_ids()?;
         let mut worked = false;
         for plan_id in plans {
-            match execution::run_next(&store, &cfg, &plan_id)? {
-                Some(result) => {
-                    worked = true;
-                    println!("[{}] plan={} node={} status={}", chrono_free_timestamp(), plan_id, result.task_key, result.status);
-                    println!("{}", result.detail);
-                }
-                None => {}
+            if let Some(result) = execution::run_next(&store, &cfg, &plan_id)? {
+                worked = true;
+                println!(
+                    "[{}] plan={} node={} status={}",
+                    chrono_free_timestamp(),
+                    plan_id,
+                    result.task_key,
+                    result.status
+                );
+                println!("{}", result.detail);
             }
         }
         if once { break; }
