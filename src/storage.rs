@@ -5,6 +5,13 @@ use uuid::Uuid;
 
 use crate::{agent::PlannedTask, domain::{Project, Task, TaskStatus}, planning};
 
+type PlanTaskRecord = (String, String, String, Option<String>, Option<String>);
+type ReviewedPlanTaskRecord = (String, String, String, String);
+type MemoryRecord = (String, String, String, String, String);
+type PendingPlanRecord = (String, String, String);
+type TaskMessageRecord = (String, String, String, i64);
+type TaskAuditRecord = (i64, String, String, String, i64);
+
 pub struct Store {
     connection: Connection,
 }
@@ -369,7 +376,7 @@ impl Store {
     }
 
 
-    pub fn plan_task(&self, plan_id: &str, task_key: &str) -> Result<Option<(String, String, String, Option<String>, Option<String>)>> {
+    pub fn plan_task(&self, plan_id: &str, task_key: &str) -> Result<Option<PlanTaskRecord>> {
         self.connection.query_row(
             "SELECT objective,acceptance_json,status,worktree,branch FROM plan_tasks WHERE plan_id=?1 AND task_key=?2",
             params![plan_id, task_key],
@@ -443,6 +450,7 @@ impl Store {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn finish_plan_task(&self, plan_id: &str, task_key: &str, run_id: &str, status: &str, worktree: Option<&str>, branch: Option<&str>, error: Option<&str>) -> Result<()> {
         if !matches!(status, "PATCH_READY" | "FAILED" | "BLOCKED") { bail!("invalid execution result status"); }
         let tx = self.connection.unchecked_transaction()?;
@@ -460,7 +468,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn list_plan_tasks(&self, plan_id: &str) -> Result<Vec<(String,String,String,Option<String>,Option<String>)>> {
+    pub fn list_plan_tasks(&self, plan_id: &str) -> Result<Vec<PlanTaskRecord>> {
         let mut statement = self.connection.prepare(
             "SELECT task_key,objective,status,worktree,branch FROM plan_tasks WHERE plan_id=?1 ORDER BY position"
         )?;
@@ -575,7 +583,7 @@ impl Store {
         Ok(count)
     }
 
-    pub fn ordered_reviewed_plan_tasks(&self, plan_id: &str) -> Result<Vec<(String,String,String,String)>> {
+    pub fn ordered_reviewed_plan_tasks(&self, plan_id: &str) -> Result<Vec<ReviewedPlanTaskRecord>> {
         let mut statement = self.connection.prepare(
             "WITH RECURSIVE depths(task_key, depth) AS (
                 SELECT pt.task_key, 0 FROM plan_tasks pt
@@ -647,7 +655,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn search_memory(&self, project_id: &str, query: &str, limit: usize) -> Result<Vec<(String,String,String,String,String)>> {
+    pub fn search_memory(&self, project_id: &str, query: &str, limit: usize) -> Result<Vec<MemoryRecord>> {
         let pattern = format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"));
         let mut statement = self.connection.prepare(
             "SELECT kind,key,content,source_ref,confidence FROM project_memory
@@ -702,7 +710,7 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(Into::into)
     }
 
-    pub fn list_task_messages(&self, task_id: &str, limit: usize) -> Result<Vec<(String, String, String, i64)>> {
+    pub fn list_task_messages(&self, task_id: &str, limit: usize) -> Result<Vec<TaskMessageRecord>> {
         let mut statement = self.connection.prepare(
             "SELECT role,model,content,created_at FROM agent_messages
              WHERE task_id=?1 ORDER BY created_at DESC LIMIT ?2"
@@ -713,7 +721,7 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>, _>>().map_err(Into::into)
     }
 
-    pub fn list_task_events(&self, task_id: &str, limit: usize) -> Result<Vec<(i64, String, String, String, i64)>> {
+    pub fn list_task_events(&self, task_id: &str, limit: usize) -> Result<Vec<TaskAuditRecord>> {
         let mut statement = self.connection.prepare(
             "SELECT id,event,actor,payload_json,created_at FROM audit_events
              WHERE task_id=?1 ORDER BY id DESC LIMIT ?2"
@@ -736,7 +744,7 @@ impl Store {
         Ok(ids)
     }
 
-    pub fn pending_plans(&self) -> Result<Vec<(String,String,String)>> {
+    pub fn pending_plans(&self) -> Result<Vec<PendingPlanRecord>> {
         let mut statement = self.connection.prepare(
             "SELECT id,task_id,content_json FROM plans WHERE status='PENDING' ORDER BY created_at"
         )?;
