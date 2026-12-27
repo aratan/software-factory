@@ -320,7 +320,8 @@ button.secondary{background:#344452;color:#eef3f7}pre{white-space:pre-wrap;overf
 <h2>Projects</h2><section id="projects" class="panel">Loading…</section>
 <h2>Tasks</h2><section id="tasks" class="panel">Loading…</section>
 <h2>Plan approvals</h2><section id="plans" class="panel">Loading…</section>
-<h2>Implementation reviews</h2><section id="reviews" class="panel">Loading…</section>\n<h2>Delivery approval</h2><section id="deliveries" class="panel">Loading…</section>
+<h2>Implementation reviews</h2><section id="reviews" class="panel">Loading…</section>
+<h2>Delivery approval</h2><section id="deliveries" class="panel">Loading…</section>
 <div id="message" class="muted" role="status"></div>
 <script>
 async function api(path,method='GET'){const headers={};if(method==='POST')headers.Authorization='Bearer '+document.getElementById('token').value;const r=await fetch(path,{method,headers});const t=await r.text();if(!r.ok)throw Error(t||r.statusText);return t?JSON.parse(t):{}}
